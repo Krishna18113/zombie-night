@@ -1,0 +1,7 @@
+{
+  "name": "graveyard-disposable-coroner",
+  "private": true,
+  "scripts": {
+    "test": "node --test environment.test.cjs"
+  }
+}

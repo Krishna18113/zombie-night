@@ -2,9 +2,30 @@ import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { runAgent } from '@future-agi/omega-sdk';
 import { resumeDurable, startDurable } from './durable.js';
+import { investigate } from './coroner.js';
 
 async function main() {
   const [action, ...args] = process.argv.slice(2);
+  if (action === 'coroner') {
+    const { values } = parseArgs({
+      args,
+      options: { 'run-dir': { type: 'string' }, gemini: { type: 'boolean' } },
+    });
+    if (!values['run-dir'])
+      throw new Error('Usage: durable coroner --run-dir PATH [--gemini]');
+    const report = await investigate(values['run-dir'], values.gemini ?? false);
+    console.log(
+      JSON.stringify({
+        runId: report.runId,
+        kind: report.kind,
+        findings: report.findings.length,
+        repairCandidates: report.findings.filter(
+          ({ repairCandidate }) => repairCandidate,
+        ).length,
+      }),
+    );
+    return;
+  }
   if (action === 'gemini-smoke') {
     const key = process.env.GEMINI_API_KEY;
     if (!key?.trim())
