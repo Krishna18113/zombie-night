@@ -1,0 +1,7 @@
+{
+  "name": "graveyard-disposable-smoke",
+  "private": true,
+  "scripts": {
+    "test": "node --test smoke.test.cjs"
+  }
+}
