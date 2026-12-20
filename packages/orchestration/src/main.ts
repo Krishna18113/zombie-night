@@ -1,0 +1,92 @@
+import { readFile } from 'node:fs/promises';
+import { parseArgs } from 'node:util';
+import { runAgent } from '@future-agi/omega-sdk';
+import { resumeDurable, startDurable } from './durable.js';
+
+async function main() {
+  const [action, ...args] = process.argv.slice(2);
+  if (action === 'gemini-smoke') {
+    const key = process.env.GEMINI_API_KEY;
+    if (!key?.trim())
+      throw new Error(
+        'GEMINI_API_KEY is not set; use your local secret environment.',
+      );
+    const model = process.env.OMEGA_GOOGLE_MODEL || 'gemini-2.5-flash';
+    if (!/^gemini-[a-z0-9.-]+$/.test(model))
+      throw new Error(
+        'OMEGA_GOOGLE_MODEL must be a Gemini model ID without a provider prefix.',
+      );
+    try {
+      const response = await runAgent(
+        {
+          name: 'Gemini smoke',
+          model: `google:${model}`,
+          instructions: 'Reply with the single word OK.',
+        },
+        'OK',
+        {
+          providerDefaults: false,
+          maxTurns: 1,
+          run: { signal: AbortSignal.timeout(20_000) },
+        },
+      );
+      if (
+        typeof response.content !== 'string' ||
+        !/^ok[.!]?$/i.test(response.content.trim())
+      )
+        throw new Error('Model did not complete');
+    } catch {
+      // Never forward provider errors, request objects or credentials to the terminal.
+      throw new Error(
+        'Authenticated Gemini smoke failed; check provider access, quota and model availability.',
+      );
+    }
+    console.log(`Authenticated Gemini smoke passed (${model}).`);
+    return;
+  }
+  const { values } = parseArgs({
+    args,
+    options: {
+      config: { type: 'string' },
+      workers: { type: 'string' },
+      id: { type: 'string' },
+      output: { type: 'string' },
+      kind: { type: 'string' },
+    },
+  });
+  let result;
+  if (action === 'start' && values.config) {
+    result = await startDurable(
+      JSON.parse(await readFile(values.config, 'utf8')),
+      values.workers === undefined ? 2 : Number(values.workers),
+      values.id,
+    );
+  } else if (action === 'resume' && values.output && values.kind && values.id) {
+    result = await resumeDurable(values.output, values.kind, values.id);
+  } else
+    throw new Error(
+      'Usage: durable start --config FILE [--workers 1-4] [--id UUID] | resume --output DIR --kind fixture|discovery --id UUID | gemini-smoke',
+    );
+  const { dir, report } = result;
+  console.log(
+    JSON.stringify({
+      dir,
+      runId: report.runId,
+      results: report.results.length,
+    }),
+  );
+  process.exitCode = report.results.some(
+    ({ status }) => status === 'infrastructure_error' || status === 'timeout',
+  )
+    ? 2
+    : report.results.some(({ status }) => status !== 'passed')
+      ? 1
+      : 0;
+}
+
+main().catch((error: unknown) => {
+  console.error(
+    error instanceof Error ? error.message : 'Durable execution failed',
+  );
+  process.exitCode = 2;
+});

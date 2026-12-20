@@ -63,4 +63,4 @@ See [integration research](docs/integration-notes.md) for the pinned Omega APIs 
 
 For SonarQube Cloud, run `npm run coverage` and use your project's existing scanner and CI configuration. Supply the actual `sonar.organization`, `sonar.projectKey` and scanner credential through that environment. `sonar-project.properties` only supplies source, test and LCOV locations; it does not create or change a quality gate.
 
-There is no scheduler, parallel dispatch, SQLite checkpoint store, crash recovery, clustering, repair, independent regression verifier, quality-gate enforcement, overnight run, morning report or dashboard in Phases 0–1.
+The original `graveyard` command remains the sequential Phase 1 runner. Use the [Phase 2 durable command](docs/durable-orchestration.md) for parallel Docker execution with Omega checkpoints and SQLite recovery. There is no scheduler, clustering, repair, independent regression verifier, quality-gate enforcement, overnight run, morning report or dashboard yet.

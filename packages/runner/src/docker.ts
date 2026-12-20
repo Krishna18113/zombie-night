@@ -56,65 +56,82 @@ export class DockerExecutor implements Executor {
     snapshot: string,
     cell: Cell,
     config: Config,
+    durableName?: string,
   ): Promise<Execution> {
     if (/[",\r\n]/.test(snapshot))
       throw new Error('Docker snapshot path contains unsupported characters');
-    const name = `graveyard-${randomUUID()}`;
+    const name = durableName ?? `graveyard-${randomUUID()}`;
     const lang = `${cell.locale.replace('-', '_')}.UTF-8`;
-    const result = await execute(
-      'docker',
-      [
-        'run',
-        '--pull=never',
-        '--name',
-        name,
-        '--rm',
-        '--network=none',
-        '--read-only',
-        '--cap-drop=ALL',
-        '--security-opt=no-new-privileges',
-        '--pids-limit=256',
-        '--memory=2g',
-        '--cpus=2',
-        '--user=1000:1000',
-        '--tmpfs=/work:rw,exec,nosuid,nodev,size=1g,mode=1777',
-        '--tmpfs=/tmp:rw,nosuid,nodev,size=256m,mode=1777',
-        '--mount',
-        `type=bind,source=${snapshot},target=/input,readonly`,
-        '--env',
-        `TZ=${cell.timezone}`,
-        '--env',
-        `LANG=${lang}`,
-        '--env',
-        `LC_ALL=${lang}`,
-        '--env',
-        'HOME=/tmp',
-        '--entrypoint=node',
-        image,
-        '-e',
-        launcher,
-        '--',
-        cell.timezone,
-        cell.locale,
-        ...config.command,
-      ],
-      config.timeoutMs,
-    );
-    if (result.timedOut || result.exitCode === null) {
-      const cleanup = await execute(
-        'docker',
-        ['container', 'rm', '-f', name],
-        15_000,
-      );
-      if (
-        cleanup.exitCode !== 0 &&
-        !cleanup.stderr.includes('No such container')
-      ) {
-        throw new Error(
-          `Container cleanup could not be confirmed for ${name}: ${cleanup.error ?? cleanup.stderr.trim()}`,
+    const args = [
+      durableName ? 'create' : 'run',
+      '--pull=never',
+      '--name',
+      name,
+      ...(durableName ? [] : ['--rm']),
+      '--network=none',
+      '--read-only',
+      '--cap-drop=ALL',
+      '--security-opt=no-new-privileges',
+      '--pids-limit=256',
+      '--memory=2g',
+      '--cpus=2',
+      '--user=1000:1000',
+      '--tmpfs=/work:rw,exec,nosuid,nodev,size=1g,mode=1777',
+      '--tmpfs=/tmp:rw,nosuid,nodev,size=256m,mode=1777',
+      '--mount',
+      `type=bind,source=${snapshot},target=/input,readonly`,
+      '--env',
+      `TZ=${cell.timezone}`,
+      '--env',
+      `LANG=${lang}`,
+      '--env',
+      `LC_ALL=${lang}`,
+      '--env',
+      'HOME=/tmp',
+      '--entrypoint=node',
+      image,
+      '-e',
+      launcher,
+      '--',
+      cell.timezone,
+      cell.locale,
+      ...config.command,
+    ];
+    if (durableName) {
+      const created = await execute('docker', args, 15_000);
+      try {
+        if (created.exitCode !== 0) return created;
+        const id = created.stdout.trim();
+        if (!/^[a-f0-9]{64}$/.test(id))
+          throw new Error('Docker did not return a container ID');
+        return await execute(
+          'docker',
+          ['start', '--attach', id],
+          config.timeoutMs,
         );
+      } finally {
+        await this.removeContainer(name);
       }
     }
+    const result = await execute('docker', args, config.timeoutMs);
+    if (result.timedOut || result.exitCode === null)
+      await this.removeContainer(name);
     return result;
+  }
+
+  async removeContainer(name: string) {
+    const cleanup = await execute(
+      'docker',
+      ['container', 'rm', '-f', name],
+      15_000,
+    );
+    if (
+      cleanup.exitCode !== 0 &&
+      !cleanup.stderr.includes('No such container')
+    ) {
+      throw new Error(
+        `Container cleanup could not be confirmed for ${name}: ${cleanup.error ?? cleanup.stderr.trim()}`,
+      );
+    }
   }
 }

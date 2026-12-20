@@ -1,0 +1,123 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { expect, it } from 'vitest';
+import { DockerExecutor } from '../../runner/src/docker.js';
+import { probePrefix } from '../../runner/src/environment.js';
+import { startDurable, resumeDurable, retryable } from '../src/durable.js';
+import { State, lockRun } from '../src/state.js';
+import type { Cell } from '../../schemas/src/index.js';
+
+it('uses the Omega graph to run the baseline then bounded waves and restores committed results', async () => {
+  const output = await mkdtemp(join(tmpdir(), 'graveyard-omega-test-'));
+  let pending = 0;
+  let peak = 0;
+  const calls: string[] = [];
+  class TestExecutor extends DockerExecutor {
+    override async prepare() {
+      return 'test-image';
+    }
+    override async run(_image: string, _snapshot: string, cell: Cell) {
+      calls.push(cell.id);
+      peak = Math.max(peak, ++pending);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      pending--;
+      if (
+        cell.id === 'UTC_en-IN' &&
+        calls.filter((id) => id === cell.id).length === 1
+      ) {
+        return {
+          exitCode: 125,
+          stdout: '',
+          stderr: 'connection reset by peer',
+          error: null,
+          durationMs: 5,
+          timedOut: false,
+          outputTruncated: false,
+        };
+      }
+      return {
+        exitCode: cell.id === 'baseline' ? 1 : 0,
+        stdout: probePrefix + JSON.stringify(cell),
+        stderr: 'AssertionError: fixture',
+        error: null,
+        durationMs: 5,
+        timedOut: false,
+        outputTruncated: false,
+      };
+    }
+  }
+  const docker = new TestExecutor();
+  try {
+    const { dir, report } = await startDurable(
+      {
+        allowedRoot: resolve('fixtures'),
+        target: 'disposable-smoke',
+        output,
+        command: ['npm', 'test'],
+        kind: 'fixture',
+      },
+      2,
+      undefined,
+      docker,
+    );
+    expect(report.kind).toBe('fixture');
+    expect(calls[0]).toBe('baseline');
+    expect(calls).toHaveLength(22);
+    expect(peak).toBe(2);
+    expect(report.results[0]?.status).toBe('assertion_failure');
+    const state = new State(dir);
+    try {
+      expect(state.get('checkpoint')).toBeDefined();
+      expect(state.active()).toEqual([]);
+      expect(state.history('UTC_en-IN').retries).toBe(1);
+      expect(state.claim('baseline', 'unused')).toBeUndefined();
+    } finally {
+      state.db.close();
+    }
+    const unlock = lockRun(dir);
+    try {
+      await expect(
+        resumeDurable(output, 'fixture', report.runId, docker),
+      ).rejects.toThrow(/locked/);
+    } finally {
+      unlock();
+    }
+    const resumed = await resumeDurable(
+      output,
+      'fixture',
+      report.runId,
+      docker,
+    );
+    expect(resumed.report).toEqual(report);
+    expect(calls).toHaveLength(22);
+    await writeFile(join(dir, 'snapshot', 'tampered.txt'), 'changed');
+    await expect(
+      resumeDurable(output, 'fixture', report.runId, docker),
+    ).rejects.toThrow('integrity check failed');
+  } finally {
+    await rm(output, { recursive: true, force: true });
+  }
+}, 20_000);
+
+it('does not retry timeout, missing dependency, or assertion evidence', () => {
+  const execution = {
+    exitCode: 1,
+    stdout: '',
+    stderr: '',
+    durationMs: 4,
+    timedOut: false,
+    outputTruncated: false,
+    error: null,
+  };
+  expect(retryable({ ...execution, stderr: '502 Bad Gateway' })).toBe(true);
+  expect(
+    retryable({ ...execution, timedOut: true, stderr: '502 Bad Gateway' }),
+  ).toBe(false);
+  expect(
+    retryable({ ...execution, stderr: 'npm ERR! Cannot find module' }),
+  ).toBe(false);
+  expect(
+    retryable({ ...execution, stderr: 'AssertionError: wrong date' }),
+  ).toBe(false);
+});

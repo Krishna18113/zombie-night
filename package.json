@@ -17,7 +17,9 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
-    "graveyard": "node dist/cli/src/main.js"
+    "graveyard": "node dist/cli/src/main.js",
+    "durable": "node dist/orchestration/src/main.js",
+    "test:docker-recovery": "node packages/orchestration/test/docker-recovery.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

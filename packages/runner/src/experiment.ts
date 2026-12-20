@@ -31,10 +31,7 @@ function within(root: string, path: string) {
   return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`);
 }
 
-export async function runExperiment(
-  input: unknown,
-  executor: Executor = new DockerExecutor(),
-) {
+export async function resolveExperiment(input: unknown) {
   const config = configSchema.parse(input);
   const root = await realpath(config.allowedRoot);
   const target = await realpath(resolve(root, config.target));
@@ -61,6 +58,39 @@ export async function runExperiment(
     throw new Error(
       'Run category must be a regular directory outside the target',
     );
+  return {
+    config,
+    target,
+    output,
+    kindDir,
+    packageName: manifest.name ?? null,
+  };
+}
+
+export async function copySnapshot(target: string, snapshot: string) {
+  await cp(target, snapshot, {
+    recursive: true,
+    filter: async (source) => {
+      if (source === target) return true;
+      const name = basename(source);
+      if (
+        name.startsWith('.') ||
+        /^(?:node_modules|coverage)$/i.test(name) ||
+        /\.(?:pem|key|p12|pfx)$/i.test(name)
+      )
+        return false;
+      const entry = await lstat(source);
+      return entry.isDirectory() || entry.isFile();
+    },
+  });
+}
+
+export async function runExperiment(
+  input: unknown,
+  executor: Executor = new DockerExecutor(),
+) {
+  const { config, target, output, packageName } =
+    await resolveExperiment(input);
   const runId = randomUUID();
   const startedAt = new Date().toISOString();
   const dir = await createRunDirectory(output, config.kind, runId);
@@ -72,21 +102,7 @@ export async function runExperiment(
     const image = await executor.prepare(config.image);
     scratch = await mkdtemp(join(tmpdir(), 'graveyard-'));
     const snapshot = join(scratch, 'input');
-    await cp(target, snapshot, {
-      recursive: true,
-      filter: async (source) => {
-        if (source === target) return true;
-        const name = basename(source);
-        if (
-          name.startsWith('.') ||
-          /^(?:node_modules|coverage)$/i.test(name) ||
-          /\.(?:pem|key|p12|pfx)$/i.test(name)
-        )
-          return false;
-        const entry = await lstat(source);
-        return entry.isDirectory() || entry.isFile();
-      },
-    });
+    await copySnapshot(target, snapshot);
     const results: Report['results'] = [];
     for (const cell of [baseline, ...matrix()]) {
       await event({ event: 'cell_started', cellId: cell.id });
@@ -105,7 +121,7 @@ export async function runExperiment(
       runId,
       kind: config.kind,
       target,
-      packageName: manifest.name ?? null,
+      packageName,
       image,
       startedAt,
       finishedAt: new Date().toISOString(),
