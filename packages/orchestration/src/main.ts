@@ -4,9 +4,92 @@ import { runAgent } from '@future-agi/omega-sdk';
 import { resumeDurable, startDurable } from './durable.js';
 import { investigate } from './coroner.js';
 import { repair } from './necromancer.js';
+import { verifyRepair } from './warden.js';
 
 async function main() {
   const [action, ...args] = process.argv.slice(2);
+  if (action === 'warden' || action === 'lifecycle') {
+    const { values } = parseArgs({
+      args,
+      options: {
+        'run-dir': { type: 'string' },
+        repair: { type: 'string' },
+        config: { type: 'string' },
+        id: { type: 'string' },
+        source: { type: 'string', multiple: true },
+        'sonar-task': { type: 'string' },
+      },
+    });
+    const requestedTask = values['sonar-task'];
+    const host = process.env.SONAR_HOST_URL;
+    const project = process.env.SONAR_PROJECT_KEY;
+    if (requestedTask && (!host || !project))
+      throw new Error(
+        'Set SONAR_HOST_URL and SONAR_PROJECT_KEY for the submitted task',
+      );
+    const sonar =
+      requestedTask && host && project
+        ? { host, project, task: requestedTask }
+        : undefined;
+    if (action === 'warden' && values['run-dir'] && values.repair) {
+      const result = await verifyRepair(
+        values['run-dir'],
+        values.repair,
+        sonar,
+      );
+      console.log(
+        JSON.stringify({ status: result.status, reason: result.reason }),
+      );
+      process.exitCode = result.status === 'VERIFIED' ? 0 : 1;
+      return;
+    }
+    if (
+      action === 'lifecycle' &&
+      values.source?.length &&
+      (values['run-dir'] || values.config)
+    ) {
+      const dir =
+        values['run-dir'] ??
+        (
+          await startDurable(
+            JSON.parse(await readFile(values.config!, 'utf8')),
+            2,
+            values.id,
+          )
+        ).dir;
+      const report = await investigate(dir, false);
+      for (const finding of report.findings.filter(
+        (item) => item.repairCandidate,
+      )) {
+        const candidate = await repair(dir, finding.id, {
+          scope: values.source,
+        });
+        if (candidate.status === 'PENDING_VERIFICATION') {
+          const result = await verifyRepair(dir, candidate.repairId);
+          console.log(
+            JSON.stringify({
+              repairId: candidate.repairId,
+              status: result.status,
+              reason: result.reason,
+            }),
+          );
+          if (result.status !== 'VERIFIED') process.exitCode = 1;
+        } else {
+          console.log(
+            JSON.stringify({
+              repairId: candidate.repairId,
+              status: candidate.status,
+            }),
+          );
+          process.exitCode = 1;
+        }
+      }
+      return;
+    }
+    throw new Error(
+      'Usage: durable warden --run-dir PATH --repair ID [--sonar-task ID] | lifecycle --config FILE [--id UUID] --source FILE (or --run-dir PATH)',
+    );
+  }
   if (action === 'necromancer') {
     const { values } = parseArgs({
       args,
