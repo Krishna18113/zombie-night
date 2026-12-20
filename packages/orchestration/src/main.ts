@@ -3,9 +3,42 @@ import { parseArgs } from 'node:util';
 import { runAgent } from '@future-agi/omega-sdk';
 import { resumeDurable, startDurable } from './durable.js';
 import { investigate } from './coroner.js';
+import { repair } from './necromancer.js';
 
 async function main() {
   const [action, ...args] = process.argv.slice(2);
+  if (action === 'necromancer') {
+    const { values } = parseArgs({
+      args,
+      options: {
+        'run-dir': { type: 'string' },
+        finding: { type: 'string' },
+        source: { type: 'string', multiple: true },
+        'timeout-seconds': { type: 'string' },
+        provider: { type: 'string' },
+      },
+    });
+    if (!values['run-dir'] || !values.finding || !values.source?.length)
+      throw new Error(
+        'Usage: durable necromancer --run-dir PATH --finding ID --source PATH [--source PATH] [--timeout-seconds SECONDS] [--provider PROFILE]',
+      );
+    const output = await repair(values['run-dir'], values.finding, {
+      scope: values.source,
+      ...(values['timeout-seconds']
+        ? { timeout: Number(values['timeout-seconds']) }
+        : {}),
+      ...(values.provider ? { provider: values.provider } : {}),
+    });
+    console.log(
+      JSON.stringify({
+        repairId: output.repairId,
+        status: output.status,
+        changedFiles: output.changedFiles,
+      }),
+    );
+    if (output.status === 'REQUIRES_REVIEW') process.exitCode = 1;
+    return;
+  }
   if (action === 'coroner') {
     const { values } = parseArgs({
       args,

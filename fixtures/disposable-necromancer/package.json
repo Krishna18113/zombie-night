@@ -1,0 +1,7 @@
+{
+  "name": "disposable-necromancer",
+  "private": true,
+  "scripts": {
+    "test": "node --test invariant.test.cjs"
+  }
+}
