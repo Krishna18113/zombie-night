@@ -274,6 +274,9 @@ async function runPlan(
       const runtime = createOmega({ tools }).runtime;
       const runner = new AgentWorkflowRunner({
         runtime,
+        // One superstep per persisted batch plus workflow boundaries.
+        maxSupersteps: batches.length + 2,
+        superstepBudget: 'per-invocation',
         durability: 'sync',
         onCheckpoint: (checkpoint) => state.checkpoint(checkpoint),
       });
@@ -292,7 +295,7 @@ async function runPlan(
           plan.cells.some(({ id }) => !state.result(id))
         )
           throw new Error(
-            `Omega workflow did not finish all cells (${outcome.status}): ${outcome.steps.find((step) => step.error)?.error ?? outcome.statusReason ?? 'incomplete'}`,
+            `Omega workflow did not finish all cells (${outcome.status}): ${outcome.steps.find((step) => step.error)?.error ?? outcome.statusReason ?? outcome.stopReason ?? 'incomplete'}`,
           );
       }
       state.transaction(() => {

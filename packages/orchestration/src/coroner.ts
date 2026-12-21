@@ -336,6 +336,8 @@ export async function investigate(
         });
         const runner = new AgentWorkflowRunner({
           runtime: createOmega({ tools }).runtime,
+          maxSupersteps: tools.length + 2,
+          superstepBudget: 'per-invocation',
           durability: 'sync',
           onCheckpoint: (checkpoint) => state.checkpoint(checkpoint),
         });

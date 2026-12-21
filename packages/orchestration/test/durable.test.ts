@@ -100,6 +100,69 @@ it('uses the Omega graph to run the baseline then bounded waves and restores com
   }
 }, 20_000);
 
+it('runs a persisted matrix beyond the Omega default superstep limit', async () => {
+  const output = await mkdtemp(join(tmpdir(), 'graveyard-long-test-'));
+  class TestExecutor extends DockerExecutor {
+    override async prepare() {
+      return 'test-image';
+    }
+    override async run(_image: string, _snapshot: string, cell: Cell) {
+      return {
+        exitCode: 0,
+        stdout: probePrefix + JSON.stringify(cell),
+        stderr: '',
+        error: null,
+        durationMs: 1,
+        timedOut: false,
+        outputTruncated: false,
+      };
+    }
+  }
+  try {
+    const { report } = await startDurable(
+      {
+        allowedRoot: resolve('fixtures'),
+        target: 'disposable-smoke',
+        output,
+        command: ['npm', 'test'],
+        kind: 'fixture',
+        matrix: {
+          zones: [
+            'UTC',
+            'Asia/Kolkata',
+            'Asia/Kathmandu',
+            'America/New_York',
+            'Pacific/Kiritimati',
+            'Europe/London',
+            'Europe/Berlin',
+          ],
+          locales: [
+            'en-US',
+            'en-IN',
+            'de-DE',
+            'ja-JP',
+            'en-GB',
+            'fr-FR',
+            'ar-EG',
+            'hi-IN',
+            'zh-CN',
+            'es-MX',
+          ],
+        },
+      },
+      1,
+      undefined,
+      new TestExecutor(),
+    );
+    expect(report.results).toHaveLength(71);
+    expect(report.results.every(({ status }) => status === 'passed')).toBe(
+      true,
+    );
+  } finally {
+    await rm(output, { recursive: true, force: true });
+  }
+}, 20_000);
+
 it('does not retry timeout, missing dependency, or assertion evidence', () => {
   const execution = {
     exitCode: 1,
