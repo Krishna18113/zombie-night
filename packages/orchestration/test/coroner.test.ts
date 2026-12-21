@@ -55,6 +55,21 @@ it('normalizes volatile evidence without merging different tests', () => {
   ).toBe('environment_mismatch');
 });
 
+it('keeps assertion evidence separate across indented TAP and Vitest sections', () => {
+  const result = parseResult(base, {
+    ...output(base, ['tap']),
+    stdout:
+      `${probePrefix}${JSON.stringify(base)}\r\n` +
+      `${' '.repeat(16_384)}\r\n` +
+      "  not ok 1 - tap\r\n  error: first message\r\n  code: 'ERR_ASSERTION'\r\n" +
+      '  FAIL date.test.ts > vitest\r\n  AssertionError: second message\r\n',
+  });
+  expect(assertions(result)).toMatchObject([
+    { test: 'tap', message: 'first message' },
+    { test: 'vitest', message: 'second message' },
+  ]);
+});
+
 it('rejects invalid model output and fabricated source locations', () => {
   expect(() => parseAnalysis('not json', [])).toThrow();
   const valid = {

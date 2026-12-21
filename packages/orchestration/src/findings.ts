@@ -127,10 +127,11 @@ export function assertions(result: Result): Evidence[] {
   for (const lines of chunks) {
     const trimmed = lines.map((line) => line.trimStart());
     const assertion = trimmed
-      .map((line) =>
-        /^(AssertionError(?:\s*\[ERR_ASSERTION\])?|\[ERR_ASSERTION\]):(.*)|\bcode:\s*['"]ERR_ASSERTION['"]/.exec(
-          line,
-        ),
+      .map(
+        (line) =>
+          /^(AssertionError(?:\s*\[ERR_ASSERTION\])?|\[ERR_ASSERTION\]):(.*)/.exec(
+            line,
+          ) ?? /\bcode:\s*['"]ERR_ASSERTION['"]/.exec(line),
       )
       .find(Boolean);
     if (!assertion) continue;
