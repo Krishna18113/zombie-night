@@ -22,7 +22,7 @@ import { copySnapshot } from '../../runner/src/experiment.js';
 import { execute } from '../../runner/src/process.js';
 import { parseResult } from '../../runner/src/result.js';
 import { resumeDurable, snapshotDigest, startDurable } from './durable.js';
-import { assertions, findingSchema, hash } from './findings.js';
+import { assertions, compareText, findingSchema, hash } from './findings.js';
 import { pinRevision } from './necromancer.js';
 import {
   handoffSchema,
@@ -125,8 +125,8 @@ export async function verifyRepair(
       [
         ...proposal.edits.map(({ path }) => path),
         proposal.regression.path,
-      ].sort(),
-    ) !== hash([...handoff.changedFiles].sort()) ||
+      ].sort(compareText),
+    ) !== hash([...handoff.changedFiles].sort(compareText)) ||
     hash(handoff.regressionLocations) !== hash([proposal.regression.path])
   )
     throw new Error('Changed file or regression list mismatch');

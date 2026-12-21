@@ -48,9 +48,13 @@ export function parseResult(cell: Cell, execution: Execution): Result {
     );
   const output = `${stdout}\n${stderr}`.replace(/\x1b\[[0-9;]*m/g, '');
   if (
-    /^\s*(?:AssertionError(?:\s*\[ERR_ASSERTION\])?:|\[ERR_ASSERTION\]:|code:\s+['"]ERR_ASSERTION['"]\s*$)/m.test(
-      output,
-    )
+    output
+      .split('\n')
+      .some((line) =>
+        /^(?:AssertionError(?:\s*\[ERR_ASSERTION\])?:|\[ERR_ASSERTION\]:|code:\s+['"]ERR_ASSERTION['"]\s*$)/.test(
+          line.trimStart(),
+        ),
+      )
   )
     return result(
       'assertion_failure',

@@ -104,24 +104,40 @@ export function normalize(text: string) {
     .slice(0, 1200);
 }
 
+export function compareText(left: string, right: string) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 export function assertions(result: Result): Evidence[] {
   if (result.status !== 'assertion_failure') return [];
   const text = `${result.stdout}\n${result.stderr}`
     .replace(/\x1b\[[0-9;]*m/g, '')
     .replace(/\\/g, '/');
-  const chunks = text.split(
-    /(?=^\s*not ok \d+ - |^\s*(?:FAIL|×)\s+[^\n]+ > )/m,
-  );
+  const chunks: string[][] = [[]];
+  for (const line of text.split('\n')) {
+    const trimmed = line.trimStart();
+    if (
+      /^not ok \d+ - /.test(trimmed) ||
+      (/^(?:FAIL|×)\s/.test(trimmed) && trimmed.includes(' > '))
+    )
+      chunks.push([]);
+    chunks.at(-1)!.push(line);
+  }
   const resultEvidence = new Map<string, Evidence>();
-  for (const chunk of chunks) {
-    const assertion =
-      /(?:^|\n)\s*(AssertionError(?:\s*\[ERR_ASSERTION\])?|\[ERR_ASSERTION\]):\s*([^\n]+)|\bcode:\s*['"]ERR_ASSERTION['"]/m.exec(
-        chunk,
-      );
+  for (const lines of chunks) {
+    const trimmed = lines.map((line) => line.trimStart());
+    const assertion = trimmed
+      .map((line) =>
+        /^(AssertionError(?:\s*\[ERR_ASSERTION\])?|\[ERR_ASSERTION\]):(.*)|\bcode:\s*['"]ERR_ASSERTION['"]/.exec(
+          line,
+        ),
+      )
+      .find(Boolean);
     if (!assertion) continue;
-    const title = /^\s*(?:not ok \d+ - |(?:FAIL|×)\s+)([^\n]+)/m.exec(
-      chunk,
-    )?.[1];
+    const title = trimmed
+      .map((line) => /^(?:not ok \d+ - |(?:FAIL|×)\s+)(.+)/.exec(line)?.[1])
+      .find(Boolean);
+    const chunk = lines.join('\n');
     const frames = [
       ...new Set(
         [
@@ -133,10 +149,14 @@ export function assertions(result: Result): Evidence[] {
           .map((match) => `${match[1]}:${match[2]}`),
       ),
     ].slice(0, 5);
-    const pathHint =
-      /(?:^|\n)\s*location:\s*['"]\/work\/project\/([\w./@+-]+\.[cm]?[jt]sx?):\d+/m.exec(
-        chunk,
-      )?.[1];
+    const pathHint = trimmed
+      .map(
+        (line) =>
+          /^location:\s*['"]\/work\/project\/([\w./@+-]+\.[cm]?[jt]sx?):\d+/.exec(
+            line,
+          )?.[1],
+      )
+      .find(Boolean);
     const files = [
       ...new Set([
         ...frames.map((frame) => frame.split(':')[0]!),
@@ -144,7 +164,11 @@ export function assertions(result: Result): Evidence[] {
       ]),
     ];
     const message = normalize(
-      assertion[2] ?? /^\s*error:\s*(.+)$/m.exec(chunk)?.[1] ?? '',
+      assertion[2]?.trim() ||
+        trimmed
+          .find((line) => line.startsWith('error:'))
+          ?.slice('error:'.length) ||
+        '',
     );
     if (!message && !title && !frames.length) continue;
     const parts = title?.split(' > ');
@@ -205,9 +229,10 @@ export function passedTest(result: Result, evidence: Evidence) {
     result.outputTruncated
   )
     return false;
-  return [...result.stdout.matchAll(/^\s*ok \d+ - ([^\n]+)$/gm)].some(
-    (match) => normalize(match[1] ?? '') === evidence.test,
-  );
+  return result.stdout.split('\n').some((line) => {
+    const match = /^ok \d+ - (.+)/.exec(line.trimStart());
+    return match !== null && normalize(match[1] ?? '') === evidence.test;
+  });
 }
 
 export function dependency(

@@ -1,4 +1,6 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { runAgent } from '@future-agi/omega-sdk';
 import { resumeDurable, startDurable } from './durable.js';
@@ -6,8 +8,29 @@ import { investigate } from './coroner.js';
 import { repair } from './necromancer.js';
 import { verifyRepair } from './warden.js';
 
-async function main() {
-  const [action, ...args] = process.argv.slice(2);
+async function readConfig(path: string): Promise<unknown> {
+  const root = await realpath(process.cwd());
+  const inside = (candidate: string) => {
+    const pathFromRoot = relative(root, candidate);
+    return (
+      pathFromRoot !== '..' &&
+      !pathFromRoot.startsWith(`..${sep}`) &&
+      !isAbsolute(pathFromRoot)
+    );
+  };
+  const input = resolve(root, path);
+  if (!inside(input))
+    throw new Error('Config must be inside the current workspace');
+  const canonical = await realpath(input);
+  if (!inside(canonical) || !(await stat(canonical)).isFile())
+    throw new Error(
+      'Config must be a regular file inside the current workspace',
+    );
+  return JSON.parse(await readFile(canonical, 'utf8')) as unknown;
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const [action, ...args] = argv;
   if (action === 'warden' || action === 'lifecycle') {
     const { values } = parseArgs({
       args,
@@ -50,13 +73,8 @@ async function main() {
     ) {
       const dir =
         values['run-dir'] ??
-        (
-          await startDurable(
-            JSON.parse(await readFile(values.config!, 'utf8')),
-            2,
-            values.id,
-          )
-        ).dir;
+        (await startDurable(await readConfig(values.config!), 2, values.id))
+          .dir;
       const report = await investigate(dir, false);
       for (const finding of report.findings.filter(
         (item) => item.repairCandidate,
@@ -206,7 +224,7 @@ async function main() {
   let result;
   if (action === 'start' && values.config) {
     result = await startDurable(
-      JSON.parse(await readFile(values.config, 'utf8')),
+      await readConfig(values.config),
       values.workers === undefined ? 2 : Number(values.workers),
       values.id,
     );
@@ -233,9 +251,14 @@ async function main() {
       : 0;
 }
 
-main().catch((error: unknown) => {
-  console.error(
-    error instanceof Error ? error.message : 'Durable execution failed',
-  );
-  process.exitCode = 2;
-});
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  main().catch((error: unknown) => {
+    console.error(
+      error instanceof Error ? error.message : 'Durable execution failed',
+    );
+    process.exitCode = 2;
+  });
+}

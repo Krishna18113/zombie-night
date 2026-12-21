@@ -22,7 +22,7 @@ import { execute } from '../../runner/src/process.js';
 import { copySnapshot } from '../../runner/src/experiment.js';
 import { parseResult } from '../../runner/src/result.js';
 import { snapshotDigest } from './durable.js';
-import { assertions, findingSchema, hash } from './findings.js';
+import { assertions, compareText, findingSchema, hash } from './findings.js';
 import {
   handoffSchema,
   proposalSchema,
@@ -373,7 +373,7 @@ export async function repair(
             .filter(({ path, content }) => source[path] !== content)
             .map(({ path }) => path),
           regression.path,
-        ].sort();
+        ].sort(compareText);
         const observedDefect = assertions(before).some(
           ({ test }) => test === regression.testName,
         );
