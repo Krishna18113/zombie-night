@@ -94,10 +94,14 @@ export class TirionWorker implements Worker {
     timeoutSeconds: number,
     provider?: string,
   ) {
+    const env = { ...process.env };
+    for (const name of Object.keys(env))
+      if (/^SONAR(?:QUBE)?_TOKEN$/i.test(name)) delete env[name];
     const result = await execute(
       'tirion',
       tirionArgs(directory, prompt, timeoutSeconds, provider),
       (timeoutSeconds + 15) * 1000,
+      { env },
     );
     const metadata = {
       exitCode: result.exitCode,

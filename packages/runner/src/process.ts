@@ -15,10 +15,12 @@ export function execute(
   file: string,
   args: string[],
   timeoutMs: number,
+  options?: { cwd?: string; env?: NodeJS.ProcessEnv },
 ): Promise<Execution> {
   const start = performance.now();
   return new Promise((resolve) => {
     const child = spawn(file, args, {
+      ...options,
       shell: false,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],

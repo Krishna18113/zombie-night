@@ -32,6 +32,19 @@ import {
 } from './repair-contract.js';
 import { lockRun, planSchema, State } from './state.js';
 import { compareMatrix, readSonarTask, verdict } from './warden-evidence.js';
+import { submitWardenScan, wardenScanConfig } from './warden-scan.js';
+
+function readStateOptional(path: string, key: string): unknown {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const row = db
+      .prepare('SELECT value FROM values_store WHERE key=?')
+      .get(key);
+    return row ? JSON.parse(String(row.value)) : undefined;
+  } finally {
+    db.close();
+  }
+}
 
 function readState(path: string, key: string): unknown {
   const db = new DatabaseSync(path, { readOnly: true });
@@ -117,7 +130,10 @@ export async function verifyRepair(
     hash(handoff.regressionLocations) !== hash([proposal.regression.path])
   )
     throw new Error('Changed file or regression list mismatch');
-  const root = join(candidate, 'warden');
+  const root = join(
+    candidate,
+    readStateOptional(db, 'wardenRetry') ? 'w2' : 'warden',
+  );
   await mkdir(root, { recursive: true });
   if (!(await lstat(root)).isDirectory())
     throw new Error('Invalid Warden directory');
@@ -301,6 +317,9 @@ export async function verifyRepair(
       );
       // Require original suite replay as well as the named new regression assertion.
       const linked =
+        before.status === 'assertion_failure' &&
+        !before.outputTruncated &&
+        !after.outputTruncated &&
         assertions(before).some(
           ({ test }) => test === proposal.regression.testName,
         ) &&
@@ -321,12 +340,30 @@ export async function verifyRepair(
       )
         throw new Error('A different Sonar task is already recorded');
       if (sonar) state.set('sonarTask', sonar);
-      const task =
+      let task =
         sonar ??
         z
           .object({ host: z.string(), project: z.string(), task: z.string() })
           .optional()
           .parse(state.get('sonarTask'));
+      if (
+        !task &&
+        token &&
+        linked &&
+        !matrix.infrastructure.length &&
+        !matrix.introduced.length &&
+        !matrix.unresolved.length
+      ) {
+        try {
+          const scan = wardenScanConfig(process.env);
+          if (scan) {
+            task = await submitWardenScan(root, revision, scan);
+            state.set('sonarTask', task);
+          }
+        } catch {
+          sonarError = 'Warden scan submission unavailable or invalid';
+        }
+      }
       const analysis =
         task && token
           ? await readSonarTask(
@@ -381,12 +418,20 @@ export async function verifyRepair(
         join(root, 'verification.json'),
         JSON.stringify(output, null, 2) + '\n',
       );
-      if (decision.status === 'VERIFIED')
+      const reviewPath = join(root, 'review.json');
+      const pullRequestPath = join(root, 'pull-request.md');
+      if (decision.status !== 'VERIFIED' || !analysis) {
+        await rm(reviewPath, { force: true });
+        await rm(pullRequestPath, { force: true });
+      } else {
         await writeFile(
-          join(root, 'review.json'),
+          reviewPath,
           JSON.stringify(
             {
               branch: `graveyard/${repairId}`,
+              baseRevision: handoff.originalRevision,
+              patchHash: revision,
+              analysisId: analysis.analysisId,
               title: `Fix ${finding.evidence.test ?? 'environment-dependent assertion'}`,
               finding: finding.evidence,
               reproduction: cell,
@@ -401,6 +446,25 @@ export async function verifyRepair(
             2,
           ) + '\n',
         );
+        await writeFile(
+          pullRequestPath,
+          [
+            `# Review environmental repair ${repairId}`,
+            '',
+            `Proposed branch: \`graveyard/${repairId}\``,
+            `Base revision: \`${handoff.originalRevision}\``,
+            `Patch hash: \`${revision}\``,
+            `Sonar analysis: ${analysis.url} (gate ${analysis.gate})`,
+            '',
+            `Regression: ${before.status} before, ${after.status} after.`,
+            `Matrix: ${matrix.fixed.length} fixed, ${matrix.stillPassing.length} still passing, ${matrix.introduced.length} introduced.`,
+            '',
+            'Review the candidate in [repair.diff](../repair.diff) and the evidence in [verification.json](verification.json).',
+            'Draft only; no branch, pull request, or merge was published.',
+            '',
+          ].join('\n'),
+        );
+      }
       return output;
     } finally {
       state.db.close();

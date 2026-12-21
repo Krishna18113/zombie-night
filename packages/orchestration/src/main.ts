@@ -61,11 +61,23 @@ async function main() {
       for (const finding of report.findings.filter(
         (item) => item.repairCandidate,
       )) {
-        const candidate = await repair(dir, finding.id, {
-          scope: values.source,
-        });
-        if (candidate.status === 'PENDING_VERIFICATION') {
-          const result = await verifyRepair(dir, candidate.repairId);
+        const scope = values.source;
+        let candidate = await repair(dir, finding.id, { scope });
+        let result =
+          candidate.status === 'PENDING_VERIFICATION'
+            ? await verifyRepair(dir, candidate.repairId)
+            : undefined;
+        if (result?.status === 'REJECTED' && result.remainingAttempts > 0) {
+          candidate = await repair(dir, finding.id, {
+            scope,
+            retryRejected: true,
+          });
+          result =
+            candidate.status === 'PENDING_VERIFICATION'
+              ? await verifyRepair(dir, candidate.repairId)
+              : undefined;
+        }
+        if (result) {
           console.log(
             JSON.stringify({
               repairId: candidate.repairId,
