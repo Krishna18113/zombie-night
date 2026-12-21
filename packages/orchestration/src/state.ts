@@ -22,7 +22,7 @@ export const planSchema = z.object({
   cells: z
     .array(cellSchema)
     .min(2)
-    .max(111)
+    .max(1191)
     .refine(
       (cells) => new Set(cells.map(({ id }) => id)).size === cells.length,
     ),
