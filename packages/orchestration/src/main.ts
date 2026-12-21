@@ -1,5 +1,5 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { runAgent } from '@future-agi/omega-sdk';
@@ -7,6 +7,9 @@ import { resumeDurable, startDurable } from './durable.js';
 import { investigate } from './coroner.js';
 import { repair } from './necromancer.js';
 import { verifyRepair } from './warden.js';
+import { collectShift, nightClerk } from './night-clerk.js';
+import { resolveExperiment } from '../../runner/src/experiment.js';
+import { z } from 'zod';
 
 async function readConfig(path: string): Promise<unknown> {
   const root = await realpath(process.cwd());
@@ -31,6 +34,87 @@ async function readConfig(path: string): Promise<unknown> {
 
 export async function main(argv = process.argv.slice(2)) {
   const [action, ...args] = argv;
+  if (action === 'night-clerk' || action === 'shift-status') {
+    const { values } = parseArgs({
+      args,
+      options: { 'run-dir': { type: 'string' } },
+    });
+    if (!values['run-dir'])
+      throw new Error('Usage: durable night-clerk --run-dir PATH');
+    if (action === 'shift-status') {
+      const { environments, runId, matrixFinishedAt } = await collectShift(
+        values['run-dir'],
+      );
+      const { planned, attempted, completed, passed, failed } = environments;
+      console.log(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          runId,
+          planned,
+          attempted,
+          completed,
+          passed,
+          failed,
+          matrixFinishedAt,
+        }),
+      );
+    } else console.log(await nightClerk(values['run-dir']));
+    return;
+  }
+  if (action === 'shift') {
+    const { values } = parseArgs({
+      args,
+      options: {
+        config: { type: 'string' },
+        id: { type: 'string' },
+        workers: { type: 'string' },
+        source: { type: 'string', multiple: true },
+      },
+    });
+    if (!values.config || !values.id)
+      throw new Error(
+        'Usage: durable shift --config FILE --id UUID [--workers 1-4] [--source FILE]',
+      );
+    const id = z.uuid().parse(values.id);
+    const input = await readConfig(values.config);
+    const { output, config } = await resolveExperiment(input);
+    const expected = join(output, config.kind, id);
+    const existing = await lstat(expected).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return false;
+        throw error;
+      },
+    );
+    const { dir } = existing
+      ? await resumeDurable(output, config.kind, id, undefined, config)
+      : await startDurable(
+          input,
+          values.workers === undefined ? 2 : Number(values.workers),
+          id,
+        );
+    try {
+      if (values.source?.length)
+        await main([
+          'lifecycle',
+          '--run-dir',
+          dir,
+          '--repair-limit',
+          '2',
+          ...values.source.flatMap((path) => ['--source', path]),
+        ]);
+      else await investigate(dir, false);
+    } finally {
+      console.log(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          runId: id,
+          report: await nightClerk(dir),
+        }),
+      );
+    }
+    return;
+  }
   if (action === 'warden' || action === 'lifecycle') {
     const { values } = parseArgs({
       args,
@@ -41,6 +125,7 @@ export async function main(argv = process.argv.slice(2)) {
         id: { type: 'string' },
         source: { type: 'string', multiple: true },
         'sonar-task': { type: 'string' },
+        'repair-limit': { type: 'string' },
       },
     });
     const requestedTask = values['sonar-task'];
@@ -76,9 +161,18 @@ export async function main(argv = process.argv.slice(2)) {
         (await startDurable(await readConfig(values.config!), 2, values.id))
           .dir;
       const report = await investigate(dir, false);
-      for (const finding of report.findings.filter(
-        (item) => item.repairCandidate,
-      )) {
+      const limit =
+        values['repair-limit'] === undefined
+          ? report.findings.length
+          : z
+              .number()
+              .int()
+              .min(1)
+              .max(2)
+              .parse(Number(values['repair-limit']));
+      for (const finding of report.findings
+        .filter((item) => item.repairCandidate)
+        .slice(0, limit)) {
         const scope = values.source;
         let candidate = await repair(dir, finding.id, { scope });
         let result =

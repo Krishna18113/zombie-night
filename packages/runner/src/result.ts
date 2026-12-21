@@ -2,6 +2,30 @@ import type { Cell, Result } from '../../schemas/src/index.js';
 import { verifyEnvironment } from './environment.js';
 import type { Execution } from './process.js';
 
+export function jestAssertions(output: string) {
+  const assertions = [];
+  let suite = '';
+  let test = '';
+  for (const line of output.split('\n')) {
+    const text = line.trim();
+    if (text.startsWith('FAIL ') || text.startsWith('PASS ')) {
+      suite = text.startsWith('FAIL ') ? text.slice(5) : '';
+      test = '';
+    } else if (text.startsWith('● ')) {
+      test = text.slice(2);
+    } else if (
+      suite &&
+      test &&
+      (text.startsWith('expect(received).') ||
+        text.startsWith('expect(received) '))
+    ) {
+      assertions.push({ suite, test, matcher: text });
+      test = '';
+    }
+  }
+  return assertions;
+}
+
 export function parseResult(cell: Cell, execution: Execution): Result {
   const {
     exitCode,
@@ -48,6 +72,7 @@ export function parseResult(cell: Cell, execution: Execution): Result {
     );
   const output = `${stdout}\n${stderr}`.replace(/\x1b\[[0-9;]*m/g, '');
   if (
+    jestAssertions(output).length > 0 ||
     output
       .split('\n')
       .some((line) =>

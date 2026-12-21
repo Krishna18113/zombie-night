@@ -10,7 +10,11 @@ import {
   type AgentWorkflowCheckpoint,
 } from '@future-agi/omega-core/workflow';
 import { z } from 'zod';
-import { reportSchema, type Cell } from '../../schemas/src/index.js';
+import {
+  reportSchema,
+  type Cell,
+  type Config,
+} from '../../schemas/src/index.js';
 import { DockerExecutor } from '../../runner/src/docker.js';
 import { baseline, matrix } from '../../runner/src/environment.js';
 import {
@@ -18,7 +22,7 @@ import {
   resolveExperiment,
 } from '../../runner/src/experiment.js';
 import { createRunDirectory } from '../../runner/src/persistence.js';
-import type { Execution } from '../../runner/src/process.js';
+import { execute, type Execution } from '../../runner/src/process.js';
 import { parseResult } from '../../runner/src/result.js';
 import { lockRun, planSchema, State, type Plan } from './state.js';
 
@@ -76,6 +80,27 @@ export async function startDurable(
   const workers = planSchema.shape.workers.parse(concurrency);
   const { config, target, output, packageName } =
     await resolveExperiment(input);
+  if (config.provenance) {
+    const git = (...args: string[]) =>
+      execute('git', ['-C', target, ...args], 15_000);
+    const [head, remote, changes] = await Promise.all([
+      git('rev-parse', 'HEAD'),
+      git('remote', 'get-url', 'origin'),
+      git('status', '--porcelain', '--untracked-files=all', '--ignored'),
+    ]);
+    if (
+      head.exitCode !== 0 ||
+      head.stdout.trim() !== config.provenance.revision ||
+      remote.exitCode !== 0 ||
+      remote.stdout.trim() !== config.provenance.repository ||
+      changes.exitCode !== 0 ||
+      changes.outputTruncated ||
+      changes.stdout.trim()
+    )
+      throw new Error(
+        'Target provenance requires a clean checkout at the configured origin and revision',
+      );
+  }
   const image = await docker.prepare(config.image);
   const dir = await createRunDirectory(output, config.kind, runId);
   return withState(dir, async (state) => {
@@ -90,7 +115,9 @@ export async function startDurable(
       packageName,
       workers,
       digest: await snapshotDigest(snapshot),
-      cells: [baseline, ...matrix()],
+      executionMode:
+        docker.constructor === DockerExecutor ? 'docker' : 'custom_executor',
+      cells: [{ ...baseline, ...config.baseline }, ...matrix(config.matrix)],
       startedAt: new Date().toISOString(),
     });
     state.transaction(() => {
@@ -110,6 +137,7 @@ export async function resumeDurable(
   category: string,
   id: string,
   docker = new DockerExecutor(),
+  expectedConfig?: Config,
 ) {
   const root = await realpath(output);
   const kind = z.enum(['fixture', 'discovery']).parse(category);
@@ -126,6 +154,11 @@ export async function resumeDurable(
     const plan = planSchema.parse(state.get('plan'));
     if (plan.runId !== runId || plan.config.kind !== kind)
       throw new Error('Persisted experiment identity mismatch');
+    if (
+      expectedConfig &&
+      JSON.stringify(plan.config) !== JSON.stringify(expectedConfig)
+    )
+      throw new Error('Resume with the original shift configuration');
     if ((await snapshotDigest(join(dir, 'snapshot'))) !== plan.digest)
       throw new Error('Durable snapshot integrity check failed');
     return runPlan(dir, state, plan, docker, true);

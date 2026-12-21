@@ -1,0 +1,24 @@
+{
+  "allowedRoot": "runs",
+  "target": "luxon-3.7.2",
+  "output": "runs",
+  "image": "graveyard-luxon:3.7.2",
+  "kind": "discovery",
+  "command": [
+    "npm",
+    "run",
+    "jest",
+    "--",
+    "--ci",
+    "--runInBand",
+    "test/datetime/math.test.js",
+    "test/datetime/diff.test.js",
+    "test/datetime/dst.test.js"
+  ],
+  "baseline": { "timezone": "America/New_York", "locale": "en-US" },
+  "timeoutMs": 180000,
+  "provenance": {
+    "repository": "https://github.com/moment/luxon.git",
+    "revision": "4262a38ded7762e22608a9feb9f117b40d338ced"
+  }
+}

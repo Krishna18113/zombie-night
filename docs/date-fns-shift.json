@@ -1,0 +1,13 @@
+{
+  "allowedRoot": "runs",
+  "target": "date-fns-4.1.0",
+  "output": "runs",
+  "image": "graveyard-date-fns:4.1.0",
+  "kind": "discovery",
+  "command": ["npm", "test", "--", "--maxWorkers", "1", "--minWorkers", "1"],
+  "timeoutMs": 300000,
+  "provenance": {
+    "repository": "https://github.com/date-fns/date-fns.git",
+    "revision": "313b902b9a72c64501074db9bc2b9897d2db5140"
+  }
+}

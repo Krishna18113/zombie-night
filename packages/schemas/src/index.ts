@@ -8,6 +8,25 @@ export const zones = [
   'Pacific/Kiritimati',
 ] as const;
 export const locales = ['en-US', 'en-IN', 'de-DE', 'ja-JP'] as const;
+const supportedZones = [
+  ...zones,
+  'Europe/London',
+  'Europe/Berlin',
+  'Australia/Lord_Howe',
+  'America/St_Johns',
+  'Africa/Casablanca',
+  'Pacific/Auckland',
+] as const;
+const supportedLocales = [
+  ...locales,
+  'en-GB',
+  'fr-FR',
+  'ar-EG',
+  'hi-IN',
+  'zh-CN',
+  'es-MX',
+] as const;
+const unique = <T>(values: T[]) => new Set(values).size === values.length;
 const text = z
   .string()
   .min(1)
@@ -26,12 +45,38 @@ export const configSchema = z.strictObject({
   ),
   timeoutMs: z.number().int().min(1).max(3_600_000).default(120_000),
   kind: z.enum(['discovery', 'fixture']).default('discovery'),
+  matrix: z
+    .strictObject({
+      zones: z
+        .array(z.enum(supportedZones))
+        .min(1)
+        .max(supportedZones.length)
+        .refine(unique),
+      locales: z
+        .array(z.enum(supportedLocales))
+        .min(1)
+        .max(supportedLocales.length)
+        .refine(unique),
+    })
+    .optional(),
+  baseline: z
+    .strictObject({
+      timezone: z.enum(supportedZones),
+      locale: z.enum(supportedLocales),
+    })
+    .optional(),
+  provenance: z
+    .strictObject({
+      repository: z.url({ protocol: /^https$/ }),
+      revision: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+    })
+    .optional(),
 });
 export type Config = z.output<typeof configSchema>;
 export const cellSchema = z.object({
   id: z.string(),
-  timezone: z.enum(zones),
-  locale: z.enum(locales),
+  timezone: z.enum(supportedZones),
+  locale: z.enum(supportedLocales),
 });
 export type Cell = z.infer<typeof cellSchema>;
 export const observedSchema = z.object({

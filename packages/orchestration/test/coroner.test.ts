@@ -70,6 +70,38 @@ it('keeps assertion evidence separate across indented TAP and Vitest sections', 
   ]);
 });
 
+it('extracts explicit Jest matcher failures, not suite errors or passing cases', () => {
+  const result = parseResult(base, {
+    ...output(base, ['jest']),
+    stdout: `${probePrefix}${JSON.stringify(base)}\n`,
+    stderr: [
+      'PASS test/success.test.js',
+      'FAIL test/date.test.js',
+      '  ● computes offset',
+      '',
+      '    expect(received).toEqual(expected) // deep equality',
+      '  ● Test suite failed to run',
+      '    SyntaxError: import failed',
+    ].join('\n'),
+  });
+  expect(result.status).toBe('assertion_failure');
+  expect(assertions(result)).toMatchObject([
+    {
+      suite: 'test/date.test.js',
+      test: 'computes offset',
+      error: 'JestAssertion',
+      files: ['test/date.test.js'],
+    },
+  ]);
+  const suiteError = parseResult(base, {
+    ...output(base, ['jest']),
+    stdout: `${probePrefix}${JSON.stringify(base)}\n`,
+    stderr:
+      'FAIL test/date.test.js\n  ● Test suite failed to run\n  SyntaxError: missing import',
+  });
+  expect(suiteError.status).toBe('unclassified_failure');
+});
+
 it('rejects invalid model output and fabricated source locations', () => {
   expect(() => parseAnalysis('not json', [])).toThrow();
   const valid = {

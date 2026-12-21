@@ -6,6 +6,8 @@ import {
   type Result,
 } from '../../schemas/src/index.js';
 
+import { jestAssertions } from '../../runner/src/result.js';
+
 export const evidenceSchema = z.object({
   suite: z.string().nullable(),
   test: z.string().nullable(),
@@ -124,6 +126,18 @@ export function assertions(result: Result): Evidence[] {
     chunks.at(-1)!.push(line);
   }
   const resultEvidence = new Map<string, Evidence>();
+  for (const { suite, test, matcher } of jestAssertions(text)) {
+    const fields = {
+      suite: normalize(suite),
+      test: normalize(test),
+      error: 'JestAssertion',
+      message: normalize(matcher),
+      frames: [],
+      files: [suite],
+    };
+    const fingerprint = hash(fields);
+    resultEvidence.set(fingerprint, { ...fields, fingerprint });
+  }
   for (const lines of chunks) {
     const trimmed = lines.map((line) => line.trimStart());
     const assertion = trimmed
