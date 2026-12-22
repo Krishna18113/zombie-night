@@ -1,0 +1,39 @@
+{
+  "id": "34df4ada-6957-4ae4-a132-ec26c1b776d2",
+  "label": "date-fns 4.1.0 · Overnight shift",
+  "kind": "discovery",
+  "repository": "https://github.com/date-fns/date-fns.git",
+  "revision": "313b902b9a72c64501074db9bc2b9897d2db5140",
+  "startedAt": "2026-12-21T14:35:01.541Z",
+  "matrixFinishedAt": "2026-12-21T19:55:14.621Z",
+  "updatedAt": "2026-12-21T23:29:38.397Z",
+  "matrix": {
+    "planned": 1051,
+    "completed": 1051,
+    "passed": 36,
+    "failed": 1015
+  },
+  "analysis": {
+    "inspectedCells": 1051,
+    "assertionFingerprints": 2111,
+    "committedCoronerFindings": 172,
+    "stopReason": "complete",
+    "confirmedCoronerFindings": 172,
+    "fingerprintsWithoutCommittedFinding": 1939
+  },
+  "families": {
+    "Verified application defect": 0,
+    "Test portability issue": 36,
+    "Expected environmental behavior": 0,
+    "Infrastructure failure": 0,
+    "Unresolved finding": 1129
+  },
+  "repairs": [],
+  "notes": [
+    "Phase 6.1 grouped every archived assertion fingerprint, including those without a committed Coroner finding. Expected environmental behavior is a secondary label on portability families, not another primary family.",
+    "The matrix completed; the live Coroner investigation did not. The external matrix and Coroner relaunches are distinct from Omega checkpoints; no automatic process restart is evidenced.",
+    "The longest evidenced uninterrupted execution segment was 5h 40m 24.676s, below the six-hour unattended target. This includes the relaunched matrix, the initial Coroner investigation, and the interim Night Clerk report. The last closeout report was generated separately.",
+    "Phase 6.1 is an offline archive analysis with no recorded wall-clock publication timestamp in its report. No experiment was rerun for this export."
+  ],
+  "fullEvidence": "archive.json"
+}

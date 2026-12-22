@@ -2,6 +2,10 @@
 
 GRAVEYARD SHIFT is ZOMBIE HQ's environmental test runner. Phase 1 runs a fixed UTC / en-US control, then all 20 timezone/locale combinations, in separate Linux Docker containers. No target is repaired or modified, and no LLM is called.
 
+## ZOMBIE HQ frontend (no Docker)
+
+Run `npm ci` and `npm run dev --workspace=packages/hq` to explore the read-only archived experiments. See the [frontend setup and archive guide](docs/zombie-hq.md).
+
 ## Setup and checks (PowerShell)
 
 Install Node.js 22.18 or newer, npm, Git, and Docker with a running **Linux** daemon. On Windows, npm workspaces require permission to create links, and Docker Desktop must be accessible to the account running the CLI.

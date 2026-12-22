@@ -1,0 +1,75 @@
+{
+  "id": "aceb0657-4fa1-4a04-96b0-6b70833aff9e",
+  "label": "UTC business date · Controlled fixture",
+  "kind": "fixture",
+  "repository": null,
+  "revision": "0c2fafae26de1b9c239e2ec50560714582e6fed0",
+  "startedAt": "2026-12-20T17:57:04.783Z",
+  "matrixFinishedAt": "2026-12-20T17:57:37.847Z",
+  "updatedAt": "2026-12-20T18:08:31.936Z",
+  "matrix": {
+    "planned": 21,
+    "completed": 21,
+    "passed": 17,
+    "failed": 4
+  },
+  "analysis": {
+    "inspectedCells": 21,
+    "assertionFingerprints": 1,
+    "committedCoronerFindings": 1,
+    "stopReason": "complete",
+    "confirmedCoronerFindings": 1,
+    "fingerprintsWithoutCommittedFinding": 0
+  },
+  "families": {
+    "Verified application defect": 1,
+    "Test portability issue": 0,
+    "Expected environmental behavior": 0,
+    "Infrastructure failure": 0,
+    "Unresolved finding": 0
+  },
+  "repairs": [
+    {
+      "id": "repair-80b5e0e1882d86483186ef90f8ae2847",
+      "findingId": "finding-56d70111016ae30627cc1f6884374b32",
+      "originalTest": "invariant.test.cjs > business day uses UTC",
+      "status": "NEEDS_REVIEW",
+      "reason": "No completed Sonar gate tied to this patch",
+      "revision": "42f507d42d72023ca8054d7a19850efb7a68584ab9863a4eda81e2747e654753",
+      "regressionLocations": [
+        "graveyard-regression-business-day-utc.test.cjs"
+      ],
+      "affectedCellIds": [
+        "America-New_York_en-US",
+        "America-New_York_en-IN",
+        "America-New_York_de-DE",
+        "America-New_York_ja-JP"
+      ],
+      "before": {
+        "status": "assertion_failure",
+        "durationMs": 1967,
+        "reason": "Test output contains an explicit assertion error"
+      },
+      "after": {
+        "status": "passed",
+        "durationMs": 954,
+        "reason": "Test command exited successfully"
+      },
+      "sonar": null,
+      "matrix": {
+        "fixed": 4,
+        "stillPassing": 17,
+        "introduced": 0,
+        "unresolved": 0,
+        "unrelated": 0,
+        "infrastructure": 0
+      }
+    }
+  ],
+  "notes": [
+    "This controlled fixture intentionally demonstrates a timezone-dependent UTC application defect. It is not a date-fns discovery.",
+    "Warden independently observed the new regression fail before and pass after the exact candidate revision. No completed revision-bound Sonar gate was available; NEEDS_REVIEW is not verification or approval.",
+    "The full evidence archive contains only the sanitized tested diff, not the fixture sources or execution transcripts."
+  ],
+  "fullEvidence": "archive.json"
+}
