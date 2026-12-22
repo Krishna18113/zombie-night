@@ -9,19 +9,16 @@ import { snapshotDigest } from './durable.js';
 import { lockRun, planSchema, State } from './state.js';
 
 const contract = {
-  'invariant.test.cjs': '382dbbd35f915b044d122cdf57e4805cc11c133e',
-  'package.json': '0b3a6fc49e0543d23470f18ce2e619ee3aa419ed',
+  'invariant.test.cjs':
+    '59e9f1dd576d95eee27579552d1df3842c6187fa63b7db142c2651cd6ee3d55c',
+  'package.json':
+    '366922425dad0d96e5026d774c7872108e373de026d8fd023797d1b52cbcf75b',
 };
 
 async function fixtureBlob(path: string) {
   if (!(await lstat(path)).isFile()) return null;
-  const bytes = Buffer.from(
-    (await readFile(path, 'utf8')).replaceAll('\r\n', '\n'),
-  );
-  return createHash('sha1')
-    .update(`blob ${bytes.length}\0`)
-    .update(bytes)
-    .digest('hex');
+  const normalized = (await readFile(path, 'utf8')).replaceAll('\r\n', '\n');
+  return createHash('sha256').update(normalized).digest('hex');
 }
 
 // A reproduced assertion is not itself an application contract. The only

@@ -27,37 +27,62 @@ async function read(path: string, signal: AbortSignal): Promise<unknown> {
   return response.json() as Promise<unknown>;
 }
 
-export function LiveMonitor() {
-  const [rows, setRows] = useState<z.infer<typeof detail>[]>([]);
-  const [offline, setOffline] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    async function poll() {
-      try {
-        const signal = AbortSignal.any([
-          controller.signal,
-          AbortSignal.timeout(4000),
-        ]);
-        const { ids } = list.parse(await read('', signal));
-        const next = [];
-        for (const id of ids)
-          next.push(detail.parse(await read(`/${id}`, signal)));
-        if (controller.signal.aborted) return;
-        setRows(next);
-        setOffline(false);
-      } catch {
-        if (!controller.signal.aborted) setOffline(true);
-      }
-      if (!controller.signal.aborted)
-        timer = setTimeout(() => void poll(), 5000);
+export async function readLiveExperiments(signal: AbortSignal) {
+  const { ids } = list.parse(await read('', signal));
+  const rows = [];
+  for (const id of ids) {
+    const row = detail.parse(await read(`/${id}`, signal));
+    if (row.id !== id)
+      throw new Error('Monitor returned a different experiment');
+    rows.push(row);
+  }
+  return rows;
+}
+
+type LiveRow = z.infer<typeof detail>;
+
+export function startLivePolling(
+  setRows: (rows: LiveRow[]) => void,
+  setOffline: (offline: boolean) => void,
+) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  async function poll() {
+    try {
+      const signal = AbortSignal.any([
+        controller.signal,
+        AbortSignal.timeout(4000),
+      ]);
+      const next = await readLiveExperiments(signal);
+      if (controller.signal.aborted) return;
+      setRows(next);
+      setOffline(false);
+    } catch {
+      if (!controller.signal.aborted) setOffline(true);
     }
-    void poll();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, []);
+    if (!controller.signal.aborted) timer = setTimeout(() => void poll(), 5000);
+  }
+  void poll();
+  return () => {
+    controller.abort();
+    clearTimeout(timer);
+  };
+}
+
+export function LiveMonitor() {
+  const [rows, setRows] = useState<LiveRow[]>([]);
+  const [offline, setOffline] = useState(false);
+  useEffect(() => startLivePolling(setRows, setOffline), []);
+  return <LiveMonitorPanel rows={rows} offline={offline} />;
+}
+
+export function LiveMonitorPanel({
+  rows,
+  offline,
+}: {
+  rows: LiveRow[];
+  offline: boolean;
+}) {
   return (
     <section className="panel" aria-label="Local live monitoring">
       <h2>Local live monitoring</h2>

@@ -26,6 +26,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      - run: npm run build
       - run: npm run build --workspace=packages/hq
       - run: npm run test:export --workspace=packages/hq
       - run: npm run test

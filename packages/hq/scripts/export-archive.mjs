@@ -99,14 +99,14 @@ function decode(value) {
   }
 }
 
-async function checkedPath(relative, type, optional = false) {
-  const expected = resolve(workspace, relative);
+async function checkedPath(relative, type, optional = false, root = workspace) {
+  const expected = resolve(root, relative);
   check(
     !relative
       .split('/')
       .some(
         (part) => !part || part === '.' || part === '..' || /[:\\]/.test(part),
-      ) && expected === join(workspace, ...relative.split('/')),
+      ) && expected === join(root, ...relative.split('/')),
     'Noncanonical evidence path',
   );
   try {
@@ -120,22 +120,22 @@ async function checkedPath(relative, type, optional = false) {
     throw error;
   }
 }
-async function evidenceFile(relative) {
+async function evidenceFile(relative, root = workspace) {
   check(allowlistedInputs.has(relative), 'Input path is not allowlisted');
-  return (await checkedPath(relative, 'file')).path;
+  return (await checkedPath(relative, 'file', false, root)).path;
 }
-async function jsonFile(relative) {
-  return decode(await readFile(await evidenceFile(relative), 'utf8'));
+async function jsonFile(relative, root = workspace) {
+  return decode(await readFile(await evidenceFile(relative, root), 'utf8'));
 }
-async function ledger(relative, read) {
-  const path = await evidenceFile(relative);
-  const wal = await checkedPath(`${relative}-wal`, 'file', true);
+async function ledger(relative, read, root = workspace) {
+  const path = await evidenceFile(relative, root);
+  const wal = await checkedPath(`${relative}-wal`, 'file', true, root);
   const uri = pathToFileURL(path);
   uri.searchParams.set('mode', 'ro');
   // Do not create sidecars for settled ledgers. Overnight Coroner ended with
   // committed pages still in WAL; its existing checked SHM enables a read-only
   // SQLite view of those receipts without opening the archive for writes.
-  if (wal?.info.size) await checkedPath(`${relative}-shm`, 'file');
+  if (wal?.info.size) await checkedPath(`${relative}-shm`, 'file', false, root);
   else uri.searchParams.set('immutable', '1');
   const db = new DatabaseSync(uri.href, { readOnly: true });
   try {
@@ -198,65 +198,74 @@ const only = (value, values, label) => {
 };
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-async function matrix(run) {
-  return ledger(`${runPath(run)}/state.sqlite`, (db) => {
-    const plan = validate(planSchema, value(db, 'plan'), 'matrix plan');
-    check(
-      plan.runId === run.id &&
-        plan.config.kind === run.kind &&
-        (run.kind === 'fixture'
-          ? plan.executionMode !== 'custom_executor'
-          : plan.executionMode === 'docker'),
-      'Matrix provenance mismatch',
-    );
-    const provenance = plan.config.provenance;
-    check(
-      run.kind === 'fixture'
-        ? !provenance
-        : provenance?.repository === repository &&
-            provenance.revision === dateFnsRevision,
-      'Unexpected repository provenance',
-    );
-    const rows = db
-      .prepare(
-        `SELECT cell AS id, json_extract(value, '$.cell') AS descriptor,
-      json_extract(value, '$.status') AS status, json_extract(value, '$.durationMs') AS durationMs FROM results`,
-      )
-      .all();
-    const results = new Map(
-      rows.map(({ id, descriptor, status, durationMs }) => {
-        const row = validate(
-          storedResult,
-          { cell: decode(descriptor), status, durationMs },
-          'matrix result',
-        );
-        check(id === row.cell.id, 'Matrix result key mismatch');
-        return [id, row];
-      }),
-    );
-    check(
-      setEquals(
-        plan.cells.map(({ id }) => id),
-        [...results.keys()],
-      ),
-      'Matrix is incomplete or contains unexpected results',
-    );
-    const cells = plan.cells.map((cell) => {
-      validate(originalCellId, cell.id, 'cell id');
-      const row = results.get(cell.id);
+export async function matrix(run, root = workspace) {
+  return ledger(
+    `${runPath(run)}/state.sqlite`,
+    (db) => {
+      const plan = validate(planSchema, value(db, 'plan'), 'matrix plan');
       check(
-        row.cell.timezone === cell.timezone && row.cell.locale === cell.locale,
-        'Matrix environments disagree',
+        plan.runId === run.id &&
+          plan.config.kind === run.kind &&
+          (run.kind === 'fixture'
+            ? plan.executionMode !== 'custom_executor'
+            : plan.executionMode === 'docker'),
+        'Matrix provenance mismatch',
       );
-      return { ...cell, ...outcome(row) };
-    });
-    return {
-      plan,
-      cells,
-      finishedAt: validate(datetime, value(db, 'finishedAt'), 'matrix finish'),
-      rows: rawEvents(db),
-    };
-  });
+      const provenance = plan.config.provenance;
+      check(
+        run.kind === 'fixture'
+          ? !provenance
+          : provenance?.repository === repository &&
+              provenance.revision === dateFnsRevision,
+        'Unexpected repository provenance',
+      );
+      const rows = db
+        .prepare(
+          `SELECT cell AS id, json_extract(value, '$.cell') AS descriptor,
+      json_extract(value, '$.status') AS status, json_extract(value, '$.durationMs') AS durationMs FROM results`,
+        )
+        .all();
+      const results = new Map(
+        rows.map(({ id, descriptor, status, durationMs }) => {
+          const row = validate(
+            storedResult,
+            { cell: decode(descriptor), status, durationMs },
+            'matrix result',
+          );
+          check(id === row.cell.id, 'Matrix result key mismatch');
+          return [id, row];
+        }),
+      );
+      check(
+        setEquals(
+          plan.cells.map(({ id }) => id),
+          [...results.keys()],
+        ),
+        'Matrix is incomplete or contains unexpected results',
+      );
+      const cells = plan.cells.map((cell) => {
+        validate(originalCellId, cell.id, 'cell id');
+        const row = results.get(cell.id);
+        check(
+          row.cell.timezone === cell.timezone &&
+            row.cell.locale === cell.locale,
+          'Matrix environments disagree',
+        );
+        return { ...cell, ...outcome(row) };
+      });
+      return {
+        plan,
+        cells,
+        finishedAt: validate(
+          datetime,
+          value(db, 'finishedAt'),
+          'matrix finish',
+        ),
+        rows: rawEvents(db),
+      };
+    },
+    root,
+  );
 }
 
 const coronerEntry = findingSchema
@@ -274,12 +283,14 @@ const coronerEntry = findingSchema
     affectedCellIds: cellIds,
     representativeId: originalCellId,
   });
-async function coroner(run) {
-  return ledger(`${runPath(run)}/coroner/state.sqlite`, (db) => {
-    // Do not select replay transcripts, model reasoning, or observed host data.
-    const found = db
-      .prepare(
-        `SELECT key, json_extract(value, '$.id') AS id,
+export async function coroner(run, root = workspace) {
+  return ledger(
+    `${runPath(run)}/coroner/state.sqlite`,
+    (db) => {
+      // Do not select replay transcripts, model reasoning, or observed host data.
+      const found = db
+        .prepare(
+          `SELECT key, json_extract(value, '$.id') AS id,
       json_extract(value, '$.fingerprint') AS fingerprint,
       json_extract(value, '$.affectedCellIds') AS affectedCellIds,
       json_extract(value, '$.evidence') AS evidence,
@@ -287,42 +298,44 @@ async function coroner(run) {
       json_extract(value, '$.dependency') AS dependency,
       json_extract(value, '$.representative.cell.id') AS representativeId
       FROM values_store WHERE key GLOB 'finding-*' AND length(key) = 40`,
-      )
-      .all();
-    const entries = new Map(
-      found.map(({ key, affectedCellIds, evidence, ...fields }) => {
-        const finding = validate(
-          coronerEntry,
-          {
-            ...fields,
-            affectedCellIds: decode(affectedCellIds),
-            evidence: decode(evidence),
-          },
-          'Coroner finding',
-        );
-        check(
-          key === finding.id &&
-            finding.evidence.fingerprint === finding.fingerprint,
-          'Coroner identity mismatch',
-        );
-        return [key, finding];
-      }),
-    );
-    const rows = rawEvents(db);
-    const commits = rows.filter(({ event }) => event === 'finding_committed');
-    check(
-      setEquals(
-        [...entries.keys()],
-        commits.map(({ finding }) => finding),
-      ),
-      'Coroner commit count does not match findings',
-    );
-    return {
-      rows,
-      commits,
-      findings: commits.map(({ finding }) => entries.get(finding)),
-    };
-  });
+        )
+        .all();
+      const entries = new Map(
+        found.map(({ key, affectedCellIds, evidence, ...fields }) => {
+          const finding = validate(
+            coronerEntry,
+            {
+              ...fields,
+              affectedCellIds: decode(affectedCellIds),
+              evidence: decode(evidence),
+            },
+            'Coroner finding',
+          );
+          check(
+            key === finding.id &&
+              finding.evidence.fingerprint === finding.fingerprint,
+            'Coroner identity mismatch',
+          );
+          return [key, finding];
+        }),
+      );
+      const rows = rawEvents(db);
+      const commits = rows.filter(({ event }) => event === 'finding_committed');
+      check(
+        setEquals(
+          [...entries.keys()],
+          commits.map(({ finding }) => finding),
+        ),
+        'Coroner commit count does not match findings',
+      );
+      return {
+        rows,
+        commits,
+        findings: commits.map(({ finding }) => entries.get(finding)),
+      };
+    },
+    root,
+  );
 }
 
 const [defect, portability, environmental, , unresolved] = classifications;
@@ -353,7 +366,7 @@ function checkAssertion(message) {
   return message;
 }
 
-function familiesFromCoroner(run, cells, investigated, nightClerk) {
+export function familiesFromCoroner(run, cells, investigated, nightClerk) {
   const byId = new Map(cells.map((cell) => [cell.id, cell]));
   const firstReport = nightClerk?.rows.find(
     ({ event, next }) => event === 'checkpoint' && next?.[0] === 'report',
@@ -484,10 +497,10 @@ const phaseSchema = z.object({
   classifications: z.record(z.enum(classifications), count),
   families: z.array(familySchema),
 });
-async function phaseFamilies(cells, investigated) {
+export async function phaseFamilies(cells, investigated, root = workspace) {
   const phase = validate(
     phaseSchema,
-    await jsonFile(phase61),
+    await jsonFile(phase61, root),
     'Phase 6.1 report',
   );
   check(
@@ -733,7 +746,7 @@ async function nightClerkLedger(run) {
   }));
 }
 
-function projectEvents(run, primary, investigated, nightClerk, fixture) {
+export function projectEvents(run, primary, investigated, nightClerk, fixture) {
   const replay = [];
   const matrixDetail = {
     experiment_created: () =>
@@ -920,7 +933,7 @@ function projectEvents(run, primary, investigated, nightClerk, fixture) {
   );
 }
 
-function validateLinks(cells, families) {
+export function validateLinks(cells, families) {
   const matrixById = new Map(cells.map((cell) => [cell.id, cell]));
   const covered = new Set();
   check(
@@ -1138,13 +1151,13 @@ const escapeHtml = (text) =>
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
-function snapshots(data) {
+export function snapshots(data) {
   const report = safeReport(data);
   const text = reportText(report);
   const values = {
     Markdown: `# ${report.label}\n\n${text}\n[Full evidence archive](archive.json)\n`,
     JSON: `${JSON.stringify(report, null, 2)}\n`,
-    HTML: `<!doctype html>\n<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"><title>${escapeHtml(report.label)}</title><style>body{max-width:52rem;margin:2rem auto;padding:0 1rem;font:1rem/1.6 system-ui}pre{white-space:pre-wrap;font:inherit}</style><h1>${escapeHtml(report.label)}</h1><pre>${escapeHtml(text)}</pre><p><a href="archive.json">Full evidence archive</a></p></html>\n`,
+    HTML: `<!doctype html>\n<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'"><title>${escapeHtml(report.label)}</title><link rel="stylesheet" href="report.css"><h1>${escapeHtml(report.label)}</h1><pre>${escapeHtml(text)}</pre><p><a href="archive.json">Full evidence archive</a></p></html>\n`,
   };
   return data.experiment.reports.map(({ format, file }) => [
     file,
@@ -1183,44 +1196,49 @@ async function publish(files, checkOnly) {
   }
 }
 
-try {
-  const args = process.argv.slice(2);
-  check(
-    args.length === 0 || (args.length === 1 && args[0] === '--check'),
-    'Usage: export-archive.mjs [--check]',
-  );
-  const bundles = [];
-  for (const run of runs) bundles.push(await exportExperiment(run));
-  const archive = validate(
-    archiveSchema,
-    { version: 1, experiments: bundles.map(({ experiment }) => experiment) },
-    'public archive',
-  );
-  // Make each cell/family/event its own line for Git review without pretty
-  // printing the large repeated arrays of source cell IDs inside families.
-  const compactLineJSON = (item) => JSON.stringify(item);
-  const experiments = archive.experiments.map((experiment) => {
-    const fields = Object.entries(experiment).map(([key, data]) => {
-      const content =
-        Array.isArray(data) && data.length
-          ? `[\n${data.map(compactLineJSON).join(',\n')}\n]`
-          : compactLineJSON(data);
-      return `${JSON.stringify(key)}:${content}`;
+async function main() {
+  try {
+    const args = process.argv.slice(2);
+    check(
+      args.length === 0 || (args.length === 1 && args[0] === '--check'),
+      'Usage: export-archive.mjs [--check]',
+    );
+    const bundles = [];
+    for (const run of runs) bundles.push(await exportExperiment(run));
+    const archive = validate(
+      archiveSchema,
+      { version: 1, experiments: bundles.map(({ experiment }) => experiment) },
+      'public archive',
+    );
+    // Make each cell/family/event its own line for Git review without pretty
+    // printing the large repeated arrays of source cell IDs inside families.
+    const compactLineJSON = (item) => JSON.stringify(item);
+    const experiments = archive.experiments.map((experiment) => {
+      const fields = Object.entries(experiment).map(([key, data]) => {
+        const content =
+          Array.isArray(data) && data.length
+            ? `[\n${data.map(compactLineJSON).join(',\n')}\n]`
+            : compactLineJSON(data);
+        return `${JSON.stringify(key)}:${content}`;
+      });
+      return `{\n${fields.join(',\n')}\n}`;
     });
-    return `{\n${fields.join(',\n')}\n}`;
-  });
-  const json = `{"version":${archive.version},"experiments":[\n${experiments.join(',\n')}\n]}\n`;
-  const files = [...bundles.flatMap(snapshots), ['archive.json', json]];
-  await publish(files, args.length > 0);
-  console.log(
-    `${args.length ? 'Checked' : 'Exported'} ${archive.experiments.length} experiments, ${files.length} files, archive ${Buffer.byteLength(json)} bytes (${digest(json).slice(0, 12)}).`,
-  );
-} catch (error) {
-  // Never print input excerpts or environment-dependent absolute paths.
-  console.error(
-    error instanceof ExportError
-      ? error.message
-      : `Archive export failed (${error.code ?? error.name})`,
-  );
-  process.exitCode = 1;
+    const json = `{"version":${archive.version},"experiments":[\n${experiments.join(',\n')}\n]}\n`;
+    const files = [...bundles.flatMap(snapshots), ['archive.json', json]];
+    await publish(files, args.length > 0);
+    console.log(
+      `${args.length ? 'Checked' : 'Exported'} ${archive.experiments.length} experiments, ${files.length} files, archive ${Buffer.byteLength(json)} bytes (${digest(json).slice(0, 12)}).`,
+    );
+  } catch (error) {
+    // Never print input excerpts or environment-dependent absolute paths.
+    console.error(
+      error instanceof ExportError
+        ? error.message
+        : `Archive export failed (${error.code ?? error.name})`,
+    );
+    process.exitCode = 1;
+  }
 }
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  await main();
