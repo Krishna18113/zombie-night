@@ -6,6 +6,10 @@ GRAVEYARD SHIFT is ZOMBIE HQ's environmental test runner. Phase 1 runs a fixed U
 
 Run `npm ci` and `npm run dev --workspace=packages/hq` to explore the read-only archived experiments. See the [frontend setup and archive guide](docs/zombie-hq.md).
 
+## Phase 8 Linux supervision and overnight preflight
+
+See the [deployment and qualification runbook](docs/phase8-deployment.md) for the private Linux service, calibration protocol, evidence boundaries, and remaining verification. The frontend remains archive-only.
+
 ## Setup and checks (PowerShell)
 
 Install Node.js 22.18 or newer, npm, Git, and Docker with a running **Linux** daemon. On Windows, npm workspaces require permission to create links, and Docker Desktop must be accessible to the account running the CLI.

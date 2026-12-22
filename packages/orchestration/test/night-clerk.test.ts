@@ -6,6 +6,7 @@ import { configSchema } from '../../schemas/src/index.js';
 import { baseline, matrix } from '../../runner/src/environment.js';
 import { collectShift, nightClerk } from '../src/night-clerk.js';
 import { State } from '../src/state.js';
+import { createMonitor } from '../src/monitor.js';
 
 it('reports committed evidence without calling an interrupted cell completed and resumes report output', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'clerk-'));
@@ -39,6 +40,7 @@ it('reports committed evidence without calling an interrupted cell completed and
         cells,
         startedAt: '2026-12-21T01:00:00Z',
       });
+      state.set('matrixHeartbeat', '2026-12-21T01:00:10.000Z');
       const attempt = state.claim(baseline.id, 'baseline')!;
       state.settle(baseline.id, attempt, 'committed', {
         cell: baseline,
@@ -92,6 +94,44 @@ it('reports committed evidence without calling an interrupted cell completed and
     expect(html).not.toContain('<script>');
     expect(await nightClerk(dir)).toEqual(folder);
     expect(await readFile(join(folder, 'morning.json'), 'utf8')).toBe(json);
+    const server = await createMonitor([dir]);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', resolve);
+      });
+      const address = server.address();
+      if (!address || typeof address === 'string')
+        throw new Error('Missing listener');
+      const url = `http://127.0.0.1:${address.port}/experiments`;
+      const path = `${url}/${evidence.runId}`;
+      expect(await (await fetch(url)).json()).toEqual({
+        ids: [evidence.runId],
+      });
+      const response = await fetch(`${path}/matrix`);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject([
+        { status: 'passed' },
+        { status: null },
+      ]);
+      const details = await (await fetch(path)).text();
+      expect(details).not.toContain('bad()');
+      expect(JSON.parse(details)).toMatchObject({
+        matrixHeartbeat: '2026-12-21T01:00:10.000Z',
+        summary: { confirmed: 0, interruptions: 1 },
+      });
+      expect((await fetch(path, { method: 'POST' })).status).toBe(405);
+      expect(
+        (await fetch(path, { headers: { origin: 'https://example.invalid' } }))
+          .status,
+      ).toBe(403);
+      expect((await fetch(`${url}/%2e%2e%2fstate.sqlite`)).status).toBe(404);
+      expect(
+        (await fetch(`${url}/44016295-781f-45f5-b2fa-acfabaaab773`)).status,
+      ).toBe(404);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

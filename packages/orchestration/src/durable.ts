@@ -75,7 +75,9 @@ export async function startDurable(
   concurrency = 2,
   id: string = randomUUID(),
   docker = new DockerExecutor(),
+  stop?: AbortSignal,
 ) {
+  stop?.throwIfAborted();
   const runId = z.uuid().parse(id);
   const workers = planSchema.shape.workers.parse(concurrency);
   const { config, target, output, packageName } =
@@ -102,6 +104,7 @@ export async function startDurable(
       );
   }
   const image = await docker.prepare(config.image);
+  stop?.throwIfAborted();
   const dir = await createRunDirectory(output, config.kind, runId);
   return withState(dir, async (state) => {
     const snapshot = join(dir, 'snapshot');
@@ -128,7 +131,7 @@ export async function startDurable(
         snapshotDigest: plan.digest,
       });
     });
-    return runPlan(dir, state, plan, docker, false);
+    return runPlan(dir, state, plan, docker, false, stop);
   });
 }
 
@@ -138,6 +141,7 @@ export async function resumeDurable(
   id: string,
   docker = new DockerExecutor(),
   expectedConfig?: Config,
+  stop?: AbortSignal,
 ) {
   const root = await realpath(output);
   const kind = z.enum(['fixture', 'discovery']).parse(category);
@@ -161,7 +165,7 @@ export async function resumeDurable(
       throw new Error('Resume with the original shift configuration');
     if ((await snapshotDigest(join(dir, 'snapshot'))) !== plan.digest)
       throw new Error('Durable snapshot integrity check failed');
-    return runPlan(dir, state, plan, docker, true);
+    return runPlan(dir, state, plan, docker, true, stop);
   });
 }
 
@@ -185,11 +189,13 @@ async function runCell(
   plan: Plan,
   cell: Cell,
   docker: DockerExecutor,
+  stop?: AbortSignal,
 ) {
   const container = `graveyard-${plan.runId}-${cell.id}`;
   while (!state.result(cell.id)) {
     const { retries, retryAt } = state.history(cell.id);
     if (retryAt > Date.now()) await delay(retryAt - Date.now());
+    stop?.throwIfAborted();
     const attempt = state.claim(cell.id, container);
     if (attempt === undefined) return;
     const execution = await docker.run(
@@ -222,10 +228,23 @@ async function runPlan(
   plan: Plan,
   docker: DockerExecutor,
   restarting: boolean,
+  stop?: AbortSignal,
 ) {
   const complete = state.get('finishedAt');
+  let heartbeat: NodeJS.Timeout | undefined;
   try {
     if (!complete) {
+      const pulse = () =>
+        state.set('matrixHeartbeat', new Date().toISOString());
+      pulse();
+      heartbeat = setInterval(() => {
+        try {
+          pulse();
+        } catch {
+          clearInterval(heartbeat);
+          console.error('Unable to persist matrix heartbeat');
+        }
+      }, 10_000).unref();
       const active = state.active();
       state.event(restarting ? 'experiment_restarting' : 'experiment_started', {
         active: active.map(({ cell }) => cell),
@@ -254,7 +273,9 @@ async function runPlan(
             if (runId !== plan.runId)
               throw new Error('Workflow input identity mismatch');
             const outcomes = await Promise.allSettled(
-              batch.map((cell) => runCell(dir, state, plan, cell, docker)),
+              batch.map((cell) =>
+                runCell(dir, state, plan, cell, docker, stop),
+              ),
             );
             for (const outcome of outcomes)
               if (outcome.status === 'rejected') throw outcome.reason;
@@ -315,9 +336,11 @@ async function runPlan(
     );
     return { dir, report };
   } catch (error) {
-    state.event('experiment_stopped');
+    state.event(stop?.aborted ? 'experiment_cancelled' : 'experiment_stopped');
     throw error;
   } finally {
+    clearInterval(heartbeat);
+    if (!complete) state.set('matrixHeartbeat', null);
     await atomicWrite(join(dir, 'events.jsonl'), state.jsonl(plan.runId));
   }
 }

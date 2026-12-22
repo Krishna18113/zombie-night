@@ -15,7 +15,7 @@ import {
   type AgentWorkflowCheckpoint,
 } from '@future-agi/omega-core/workflow';
 import { z } from 'zod';
-import { findingSchema, hash } from './findings.js';
+import { coronerReportSchema, findingSchema, hash } from './findings.js';
 import { receiptSchema } from './repair-contract.js';
 import { lockRun, planSchema, State } from './state.js';
 import { sonarEvidence } from './warden-evidence.js';
@@ -58,7 +58,9 @@ function events(db: DatabaseSync, stage: string) {
     .prepare('SELECT value FROM events ORDER BY seq')
     .all()
     .map(({ value }) => eventSchema.parse(decode(value)))
-    .filter(({ event }) => /recover|interrupt|retry/i.test(event))
+    .filter(({ event }) =>
+      /recover|interrupt|retry|cancel|stopped/i.test(event),
+    )
     .map((event) => ({ stage, ...event }));
 }
 
@@ -90,12 +92,35 @@ export async function collectShift(directory: string) {
         result,
       };
     });
-    return { plan, finishedAt, cells, recovery: events(db, 'workers') };
+    const matrixHeartbeat =
+      z.iso.datetime().nullish().parse(values(db, 'matrixHeartbeat')[0]?.[1]) ??
+      null;
+    return {
+      plan,
+      finishedAt,
+      matrixHeartbeat,
+      cells,
+      recovery: events(db, 'workers'),
+    };
   });
   const coroner = join(directory, 'coroner', 'state.sqlite');
+  let unfinishedInvestigations: z.infer<
+    typeof coronerReportSchema.shape.unfinished
+  > = [];
+  let portabilityFamilies: z.infer<
+    typeof coronerReportSchema.shape.portabilityFamilies
+  > = [];
   const findings = (await exists(coroner))
     ? ledger(coroner, (db) => {
         base.recovery.push(...events(db, 'coroner'));
+        portabilityFamilies =
+          coronerReportSchema.shape.portabilityFamilies.parse(
+            values(db, 'portabilityFamilies')[0]?.[1],
+          ) ?? [];
+        unfinishedInvestigations =
+          coronerReportSchema.shape.unfinished.parse(
+            values(db, 'unfinished')[0]?.[1],
+          ) ?? [];
         return values(db, 'finding-*')
           .filter(([key]) => /^finding-[a-f0-9]{32}$/.test(key))
           .map(([, value]) => findingSchema.parse(value))
@@ -207,6 +232,7 @@ export async function collectShift(directory: string) {
     },
     startedAt: base.plan.startedAt,
     matrixFinishedAt: base.finishedAt,
+    matrixHeartbeat: base.matrixHeartbeat,
     matrixElapsedMs: base.finishedAt
       ? Date.parse(base.finishedAt) - Date.parse(base.plan.startedAt)
       : null,
@@ -220,6 +246,8 @@ export async function collectShift(directory: string) {
       cells,
     },
     confirmedFindings: confirmed.length,
+    unfinishedInvestigations,
+    portabilityFamilies,
     findings,
     repairs,
     unresolved,

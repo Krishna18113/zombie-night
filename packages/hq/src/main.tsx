@@ -18,6 +18,7 @@ import { createRoot } from 'react-dom/client';
 import { HashRouter, NavLink, Route, Routes, useLocation } from 'react-router';
 import { archiveSchema, type Archive, type Experiment } from './archive.js';
 import { Mission } from './mission.js';
+import { LiveMonitor } from './live-monitor.js';
 import { Morgue, Slab } from './investigations.js';
 import { MorningReport, NightLog, Workshop } from './aftercare.js';
 import './style.css';
@@ -183,6 +184,9 @@ function Workspace({ archive }: { archive: Archive }) {
           </div>
         </header>
         <main className="content" id="workspace-content" tabIndex={-1}>
+          {pathname === '/' &&
+            import.meta.env.DEV &&
+            import.meta.env.VITE_LOCAL_MONITOR === '1' && <LiveMonitor />}
           <Routes>
             {pages.map(({ path, view: View }) => (
               <Route

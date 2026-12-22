@@ -8,6 +8,7 @@ import { probePrefix } from '../../runner/src/environment.js';
 import { execute } from '../../runner/src/process.js';
 import { investigate } from '../src/coroner.js';
 import { startDurable } from '../src/durable.js';
+import { commitFixtureHandoff } from '../src/fixture-handoff.js';
 import { repair } from '../src/necromancer.js';
 import {
   reproducingCell,
@@ -192,6 +193,25 @@ it.each([true, false])(
         }),
       ).toThrow('not an isolated');
       const options = { scope: ['business-date.cjs'] };
+      await expect(
+        commitFixtureHandoff(run.dir, findings, ['invariant.test.cjs']),
+      ).rejects.toThrow('authorized UTC contract fixture scope');
+      await expect(
+        commitFixtureHandoff(run.dir, findings, options.scope),
+      ).resolves.toEqual([finding]);
+      await expect(
+        commitFixtureHandoff(run.dir, findings, options.scope),
+      ).resolves.toEqual([finding]);
+      await expect(
+        commitFixtureHandoff(
+          run.dir,
+          {
+            ...findings,
+            findings: [{ ...finding, reproduction: 'inconclusive' }],
+          },
+          options.scope,
+        ),
+      ).rejects.toThrow('evidence changed');
       await expect(
         repair(run.dir, finding.id, options, worker, docker),
       ).rejects.toThrow('fixture verification interruption');

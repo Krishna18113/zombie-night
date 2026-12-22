@@ -179,6 +179,65 @@ async function optionalSource(root: string, path: string) {
   }
 }
 
+export function portabilityFamilies(
+  rows: Result[],
+  test: string,
+  implementation: string,
+) {
+  const controls = new Set(
+    rows
+      .filter(
+        (row) => row.status === 'passed' && row.observed?.locale === 'en-GB',
+      )
+      .map(({ cell }) => cell.timezone),
+  );
+  const indexed = new Map<string, { key: string | null; cells: Set<string> }>();
+  for (const row of rows) {
+    for (const item of observations(
+      row,
+      test,
+      implementation,
+      controls.has(row.cell.timezone),
+    )) {
+      const key = item.category === 'Test portability issue' ? item.key : null;
+      const previous = indexed.get(item.fingerprint) ?? {
+        key,
+        cells: new Set<string>(),
+      };
+      if (previous.key !== key) previous.key = null;
+      previous.cells.add(row.cell.id);
+      indexed.set(item.fingerprint, previous);
+    }
+  }
+  const grouped = new Map<
+    string,
+    Array<{ fingerprint: string; affectedCellIds: string[] }>
+  >();
+  for (const [fingerprint, { key, cells }] of indexed) {
+    if (key === null) continue;
+    const variants = grouped.get(key) ?? [];
+    variants.push({ fingerprint, affectedCellIds: [...cells] });
+    grouped.set(key, variants);
+  }
+  return [...grouped].map(([id, variants]) => ({
+    id,
+    variants,
+    classification: 'Test portability issue' as const,
+    expectedBehavior: 'Expected environmental behavior' as const,
+  }));
+}
+
+export async function livePortabilityFamilies(root: string, rows: Result[]) {
+  const test = await optionalSource(root, intlPath);
+  const implementation = await optionalSource(
+    root,
+    'src/intlFormatDistance/index.ts',
+  );
+  return test && implementation
+    ? portabilityFamilies(rows, test, implementation)
+    : [];
+}
+
 function committed(root: string) {
   const db = new DatabaseSync(join(root, 'coroner', 'state.sqlite'), {
     readOnly: true,

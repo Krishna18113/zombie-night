@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import type { Result } from '../../schemas/src/index.js';
-import { analyzeArchive, observations } from '../src/root-cause.js';
+import {
+  analyzeArchive,
+  observations,
+  portabilityFamilies,
+} from '../src/root-cause.js';
 import { State } from '../src/state.js';
 
 const path = 'src/intlFormatDistance/test.ts';
@@ -52,6 +56,39 @@ it('merges evidenced translations but preserves fingerprints and refuses unsuppo
   expect(classify({ ...french, status: 'timeout' }).category).toBe(
     'Infrastructure failure',
   );
+});
+
+it('groups only fully supported fingerprints and retains each original cell', () => {
+  const french = failure('fr-FR', 'maintenant');
+  const arabic = failure('ar-EG', 'الآن');
+  const cell = { id: 'en-GB', timezone: 'UTC', locale: 'en-GB' } as const;
+  const control: Result = {
+    ...french,
+    cell,
+    observed: cell,
+    status: 'passed',
+    exitCode: 0,
+    stderr: '',
+  };
+  expect(portabilityFamilies([french, arabic], source, implementation)).toEqual(
+    [],
+  );
+  const [family] = portabilityFamilies(
+    [control, french, arabic],
+    source,
+    implementation,
+  );
+  expect(
+    family?.variants.map(({ affectedCellIds }) => affectedCellIds),
+  ).toEqual([['fr-FR'], ['ar-EG']]);
+  const [partial] = portabilityFamilies(
+    [control, french, arabic, { ...arabic, outputTruncated: true }],
+    source,
+    implementation,
+  );
+  expect(
+    partial?.variants.map(({ affectedCellIds }) => affectedCellIds),
+  ).toEqual([['fr-FR']]);
 });
 
 it('resumes a budgeted checkpoint without rewriting the archived results', async () => {

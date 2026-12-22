@@ -152,18 +152,14 @@ it('reproduces timezone, locale, and interaction fixtures, flags flakes and resu
   }
   try {
     const executor = new Fixtures();
-    const run = await startDurable(
-      {
-        allowedRoot: root,
-        target: 'disposable-coroner',
-        output: dir,
-        command: ['npm', 'test'],
-        kind: 'fixture',
-      },
-      2,
-      undefined,
-      executor,
-    );
+    const input = {
+      allowedRoot: root,
+      target: 'disposable-coroner',
+      output: dir,
+      command: ['npm', 'test'],
+      kind: 'fixture',
+    };
+    const run = await startDurable(input, 2, undefined, executor);
     await expect(investigate(run.dir, false, executor)).rejects.toThrow(
       'fixture interruption',
     );
@@ -192,6 +188,27 @@ it('reproduces timezone, locale, and interaction fixtures, flags flakes and resu
     const count = calls.length;
     expect(await investigate(run.dir, false, executor)).toEqual(result);
     expect(calls).toHaveLength(count);
+    const bounded = await startDurable(input, 2, undefined, executor);
+    const partial = await investigate(
+      bounded.dir,
+      false,
+      executor,
+      undefined,
+      1,
+    );
+    expect(partial.findings).toHaveLength(1);
+    expect(partial.unfinished).toHaveLength(3);
+    expect(
+      partial.unfinished?.every(
+        ({ reason, affectedCellIds }) =>
+          reason === 'investigation_budget_exhausted' &&
+          affectedCellIds.length > 0,
+      ),
+    ).toBe(true);
+    expect(calls.length - count).toBeLessThanOrEqual(4);
+    expect(
+      await investigate(bounded.dir, false, executor, undefined, 1),
+    ).toEqual(partial);
     expect(await readFile(source, 'utf8')).toBe(original);
   } finally {
     await rm(dir, { recursive: true, force: true });

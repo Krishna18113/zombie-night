@@ -76,6 +76,30 @@ export const coronerReportSchema = z.object({
   kind: z.enum(['fixture', 'discovery']),
   findings: z.array(findingSchema),
   diagnostics: z.array(diagnosticSchema),
+  portabilityFamilies: z
+    .array(
+      z.object({
+        id: z.string(),
+        classification: z.literal('Test portability issue'),
+        expectedBehavior: z.literal('Expected environmental behavior'),
+        variants: z.array(
+          z.object({
+            fingerprint: z.string(),
+            affectedCellIds: z.array(z.string()),
+          }),
+        ),
+      }),
+    )
+    .optional(),
+  unfinished: z
+    .array(
+      z.object({
+        fingerprint: z.string(),
+        affectedCellIds: z.array(z.string()),
+        reason: z.literal('investigation_budget_exhausted'),
+      }),
+    )
+    .optional(),
 });
 export type Evidence = z.infer<typeof evidenceSchema>;
 export type Finding = z.infer<typeof findingSchema>;

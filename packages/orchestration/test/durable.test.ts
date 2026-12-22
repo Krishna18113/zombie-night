@@ -69,6 +69,7 @@ it('uses the Omega graph to run the baseline then bounded waves and restores com
     const state = new State(dir);
     try {
       expect(state.get('checkpoint')).toBeDefined();
+      expect(state.get('matrixHeartbeat')).toBeNull();
       expect(state.active()).toEqual([]);
       expect(state.history('UTC_en-IN').retries).toBe(1);
       expect(state.claim('baseline', 'unused')).toBeUndefined();
@@ -162,6 +163,56 @@ it('runs a persisted matrix beyond the Omega default superstep limit', async () 
     await rm(output, { recursive: true, force: true });
   }
 }, 20_000);
+
+it('drains the active cell and resumes without repeating committed work', async () => {
+  const output = await mkdtemp(join(tmpdir(), 'graveyard-stop-test-'));
+  const stop = new AbortController();
+  const calls: string[] = [];
+  const id = '71824188-87df-4ccf-8c10-910de52ff8a9';
+  class TestExecutor extends DockerExecutor {
+    override async prepare() {
+      return 'test-image';
+    }
+    override async run(_image: string, _snapshot: string, cell: Cell) {
+      calls.push(cell.id);
+      if (cell.id === 'baseline') stop.abort(new Error('stop requested'));
+      return {
+        exitCode: 0,
+        stdout: probePrefix + JSON.stringify(cell),
+        stderr: '',
+        error: null,
+        durationMs: 1,
+        timedOut: false,
+        outputTruncated: false,
+      };
+    }
+  }
+  const docker = new TestExecutor();
+  try {
+    await expect(
+      startDurable(
+        {
+          allowedRoot: resolve('fixtures'),
+          target: 'disposable-smoke',
+          output,
+          command: ['npm', 'test'],
+          kind: 'fixture',
+          matrix: { zones: ['UTC'], locales: ['en-IN'] },
+        },
+        1,
+        id,
+        docker,
+        stop.signal,
+      ),
+    ).rejects.toThrow('stop requested');
+    expect(calls).toEqual(['baseline']);
+    const { report } = await resumeDurable(output, 'fixture', id, docker);
+    expect(report.results).toHaveLength(2);
+    expect(calls).toEqual(['baseline', 'UTC_en-IN']);
+  } finally {
+    await rm(output, { recursive: true, force: true });
+  }
+});
 
 it('does not retry timeout, missing dependency, or assertion evidence', () => {
   const execution = {

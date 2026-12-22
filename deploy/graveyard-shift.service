@@ -1,0 +1,33 @@
+[Unit]
+Description=ZOMBIE HQ supervised read-only shift
+Requires=docker.service
+After=docker.service
+StartLimitIntervalSec=12h
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=graveyard
+Group=graveyard
+SupplementaryGroups=docker
+WorkingDirectory=/opt/graveyard-shift
+EnvironmentFile=/etc/graveyard-shift/shift.env
+ExecStart=/usr/local/bin/node dist/orchestration/src/main.js shift --config ${SHIFT_CONFIG} --id ${SHIFT_ID} --workers ${SHIFT_WORKERS} --investigation-limit ${SHIFT_INVESTIGATION_LIMIT}
+Restart=on-failure
+RestartPreventExitStatus=130
+RestartSec=30s
+RuntimeMaxSec=9h
+TimeoutStopSec=12min
+KillSignal=SIGTERM
+KillMode=mixed
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/graveyard-shift
+MemoryMax=2G
+TasksMax=256
+
+[Install]
+WantedBy=multi-user.target

@@ -22,6 +22,12 @@ vi.mock('../src/night-clerk.js', () => ({ nightClerk: vi.fn() }));
 vi.mock('../src/coroner.js', () => ({ investigate: vi.fn() }));
 vi.mock('../src/necromancer.js', () => ({ repair: vi.fn() }));
 vi.mock('../src/warden.js', () => ({ verifyRepair: vi.fn() }));
+vi.mock('../src/fixture-handoff.js', () => ({
+  commitFixtureHandoff: async (
+    _dir: string,
+    report: Awaited<ReturnType<typeof investigate>>,
+  ) => report.findings.filter(({ repairCandidate }) => repairCandidate),
+}));
 const exitCode = process.exitCode;
 
 beforeEach(() => {
