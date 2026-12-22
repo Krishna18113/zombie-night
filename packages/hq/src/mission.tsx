@@ -14,6 +14,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { Link } from 'react-router';
+import { useState } from 'react';
 import type { Experiment } from './archive.js';
 import {
   elapsedMatrixTime,
@@ -29,36 +30,161 @@ function MatrixSignal({ experiment }: { experiment: Experiment }) {
   const probes = experiment.cells.filter((cell) => cell.id !== 'baseline');
   const zones = [...new Set(probes.map((cell) => cell.timezone))];
   const locales = [...new Set(probes.map((cell) => cell.locale))];
-  const col = new Map(locales.map((locale, i) => [locale, i]));
-  const row = new Map(zones.map((zone, i) => [zone, i]));
+  const byEnvironment = new Map(
+    probes.map((cell) => [`${cell.timezone}|${cell.locale}`, cell]),
+  );
+  const [zone, setZone] = useState(zones[0] ?? '');
+  const [locale, setLocale] = useState(locales[0] ?? '');
+  const selected = byEnvironment.get(`${zone}|${locale}`);
   if (!probes.length)
     return <p className="muted">No probe cells in this archive.</p>;
   return (
-    <svg
-      className="matrix-signal"
-      role="img"
-      aria-label={`${probes.length} recorded matrix probes across ${zones.length} timezones and ${locales.length} locales`}
-      viewBox={`0 0 ${locales.length * 10} ${zones.length * 6}`}
-      preserveAspectRatio="xMidYMid meet"
-    >
-      {probes.map((cell) => (
-        <rect
-          key={cell.id}
-          x={(col.get(cell.locale) ?? 0) * 10}
-          y={(row.get(cell.timezone) ?? 0) * 6}
-          width="8"
-          height="4"
-          rx=".8"
-          className={
-            cell.status === 'passed'
-              ? 'signal-pass'
-              : cell.status === 'unknown'
-                ? 'signal-unknown'
-                : 'signal-fail'
-          }
-        />
-      ))}
-    </svg>
+    <section className="panel matrix-panel" aria-labelledby="matrix-title">
+      <div className="matrix-heading">
+        <div>
+          <div className="eyebrow">01 / Environment map</div>
+          <h2 id="matrix-title">Matrix signal</h2>
+          <p className="muted">
+            {count(probes.length)} recorded probes across {zones.length}{' '}
+            timezones and {locales.length} locales. Select a cell to inspect its
+            result; scroll the map to see every locale.
+          </p>
+        </div>
+        <div className="matrix-legend mono" aria-label="Matrix legend">
+          <span>
+            <i className="square pass" /> Passed
+          </span>
+          <span>
+            <i className="square fail" /> Failed
+          </span>
+          <span>
+            <i className="square unknown" /> Unknown
+          </span>
+        </div>
+      </div>
+      <div
+        className="matrix-scroll"
+        role="region"
+        aria-label="Timezone and locale result matrix"
+        tabIndex={0}
+      >
+        <table className="matrix-table">
+          <thead>
+            <tr>
+              <th scope="col" className="matrix-corner">
+                Timezone / Locale
+              </th>
+              {locales.map((item) => (
+                <th scope="col" key={item} className="matrix-locale">
+                  <span>{item}</span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {zones.map((item, rowIndex) => (
+              <tr key={item}>
+                <th scope="row" className="matrix-zone">
+                  {item}
+                </th>
+                {locales.map((column, columnIndex) => {
+                  const cell = byEnvironment.get(`${item}|${column}`);
+                  const isSelected = zone === item && locale === column;
+                  return (
+                    <td key={column}>
+                      <button
+                        type="button"
+                        className={`matrix-cell ${cell?.status ?? 'unknown'} ${isSelected ? 'selected' : ''}`}
+                        aria-label={`${item}, ${column}: ${cell?.status.replaceAll('_', ' ') ?? 'not recorded'}`}
+                        aria-pressed={isSelected}
+                        tabIndex={isSelected ? 0 : -1}
+                        data-row={rowIndex}
+                        data-column={columnIndex}
+                        title={`${item} / ${column}: ${cell?.status.replaceAll('_', ' ') ?? 'not recorded'}`}
+                        onClick={() => {
+                          setZone(item);
+                          setLocale(column);
+                        }}
+                        onKeyDown={(event) => {
+                          const move = {
+                            ArrowUp: [-1, 0],
+                            ArrowDown: [1, 0],
+                            ArrowLeft: [0, -1],
+                            ArrowRight: [0, 1],
+                          }[event.key];
+                          if (!move) return;
+                          event.preventDefault();
+                          const nextRow = Math.max(
+                            0,
+                            Math.min(zones.length - 1, rowIndex + move[0]!),
+                          );
+                          const nextColumn = Math.max(
+                            0,
+                            Math.min(
+                              locales.length - 1,
+                              columnIndex + move[1]!,
+                            ),
+                          );
+                          setZone(zones[nextRow]!);
+                          setLocale(locales[nextColumn]!);
+                          event.currentTarget
+                            .closest('table')
+                            ?.querySelector<HTMLButtonElement>(
+                              `[data-row="${nextRow}"][data-column="${nextColumn}"]`,
+                            )
+                            ?.focus();
+                        }}
+                      />
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="matrix-inspector" aria-live="polite">
+        <div className="matrix-controls">
+          <label>
+            Timezone
+            <select
+              value={zone}
+              onChange={(event) => setZone(event.target.value)}
+            >
+              {zones.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Locale
+            <select
+              value={locale}
+              onChange={(event) => setLocale(event.target.value)}
+            >
+              {locales.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <p>
+          <span
+            className={`matrix-result-dot ${selected?.status ?? 'unknown'}`}
+          />
+          <strong>
+            {selected?.status.replaceAll('_', ' ') ?? 'Not recorded'}
+          </strong>
+          <span className="muted">
+            {selected?.reason ?? 'No reason recorded'}
+          </span>
+        </p>
+      </div>
+    </section>
   );
 }
 
@@ -93,6 +219,7 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       name: 'Gravedigger',
       role: 'Prepare the pinned experiment',
       icon: Crosshair,
+      mascot: '/art/gravedigger.png',
       status: event('experiment_created') ? 'Run initialized' : 'Not recorded',
       active: event('experiment_created'),
     },
@@ -100,6 +227,7 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       name: 'Shift Workers',
       role: 'Execute environment cells',
       icon: Grid3X3,
+      mascot: '/art/shift-worker.png',
       status: cells.length ? `${count(cells.length)} results` : 'No results',
       active: cells.length > 0,
     },
@@ -107,6 +235,7 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       name: 'Coroner',
       role: 'Investigate assertion failures',
       icon: ScanLine,
+      mascot: '/art/coroner.png',
       status:
         found !== undefined
           ? `${count(found)} committed`
@@ -119,6 +248,7 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       name: 'Necromancer',
       role: 'Propose authorized repairs',
       icon: Wrench,
+      mascot: '/art/necromancer.png',
       status: experiment.repairs.length
         ? `${experiment.repairs.length} candidate`
         : 'No candidate recorded',
@@ -128,6 +258,7 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       name: 'Warden',
       role: 'Independently verify repairs',
       icon: ShieldCheck,
+      mascot: '/art/warden.png',
       status: experiment.repairs[0]?.status ?? 'No verification recorded',
       active: experiment.repairs.length > 0,
     },
@@ -135,6 +266,7 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       name: 'Night Clerk',
       role: 'Summarize persisted evidence',
       icon: ClipboardList,
+      mascot: '/art/night-clerk.png',
       status: reportAvailable ? 'Report available' : 'No report available',
       active: reportAvailable,
     },
@@ -165,22 +297,18 @@ export function Mission({ experiment }: { experiment: Experiment }) {
           </div>
         </div>
         <div className="hero-visual">
-          <div className="visual-label mono">
-            <span>
-              <Activity size={14} /> MATRIX SIGNAL
+          <div className="crew-art" aria-hidden="true">
+            <span className="crew-art-moon" />
+            <span className="crew-art-star crew-art-star-one">✦</span>
+            <span className="crew-art-star crew-art-star-two">✧</span>
+            <img src="/art/night-crew.png" alt="" />
+            <span className="crew-art-caption mono">
+              THE NIGHT CREW / ON DUTY
             </span>
-            <span>ARCHIVE / {experiment.id.slice(0, 8)}</span>
-          </div>
-          <MatrixSignal experiment={experiment} />
-          <div className="visual-label mono">
-            <span>
-              <i className="square pass" /> PASS <i className="square fail" />{' '}
-              FAIL
-            </span>
-            <span>RECORDED CELLS ONLY</span>
           </div>
         </div>
       </section>
+      <MatrixSignal experiment={experiment} />
       <div className="section-head">
         <div>
           <div className="eyebrow">01 / Experiment telemetry</div>
@@ -300,11 +428,18 @@ export function Mission({ experiment }: { experiment: Experiment }) {
           </span>
         </div>
         <ol className="crew-list">
-          {crew.map(({ name, role, status, icon: Icon, active }, i) => (
+          {crew.map(({ name, role, status, icon: Icon, mascot, active }, i) => (
             <li key={name}>
               <div className="crew-index mono">
                 <Icon size={18} aria-hidden="true" />{' '}
                 {String(i + 1).padStart(2, '0')}
+              </div>
+              <div className="crew-portrait">
+                <img
+                  src={mascot}
+                  alt={`${name} zombie mascot`}
+                  loading="lazy"
+                />
               </div>
               <strong>{name}</strong>
               <span className="muted">{role}</span>
