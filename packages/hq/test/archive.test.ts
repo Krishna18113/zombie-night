@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { expect, it } from 'vitest';
 import { archiveSchema } from '../src/archive.js';
 import { Mission } from '../src/mission.js';
+import { Workspace } from '../src/main.js';
 import { Morgue, Slab } from '../src/investigations.js';
 import { MorningReport, NightLog, Workshop } from '../src/aftercare.js';
 
@@ -17,6 +18,27 @@ const bundled = () =>
       ),
     ),
   );
+
+it('opens the archived overnight run and retains navigation without a live service', () => {
+  const archive = bundled();
+  const render = (route: string) =>
+    renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [route] },
+        createElement(Workspace, { archive }),
+      ),
+    );
+  const mission = render('/');
+  expect(mission).toContain('Archived');
+  expect(mission).toContain('Matrix complete');
+  expect(mission).toContain(
+    'value="34df4ada-6957-4ae4-a132-ec26c1b776d2" selected',
+  );
+  expect(mission).toContain('aria-label="Main navigation"');
+  expect(mission).not.toContain('Local live monitoring');
+  expect(render('/not-an-operation')).toContain('Return to Mission Control');
+});
 
 it('preserves the pinned overnight matrix, fingerprints, families and every affected cell', () => {
   const run = bundled().experiments.find(

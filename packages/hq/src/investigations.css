@@ -192,7 +192,6 @@
   border-radius: 0.32rem;
   background: var(--inv-inset);
   color: var(--text);
-  line-height: 1.25;
   font: inherit;
   font-size: 0.83rem;
 }

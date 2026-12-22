@@ -466,7 +466,9 @@ function NightLogLedger({ experiment }: ViewProps) {
     () => chronologicalEvents(experiment.events),
     [experiment.events],
   );
-  const sources = [...new Set(ordered.map((event) => event.source))].sort();
+  const sources = [...new Set(ordered.map((event) => event.source))].sort(
+    (a, b) => a.localeCompare(b, 'en'),
+  );
   const fromSource =
     source === null
       ? ordered

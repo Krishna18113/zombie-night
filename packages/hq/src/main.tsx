@@ -42,7 +42,7 @@ const pages = [
   },
 ];
 
-function Workspace({ archive }: { archive: Archive }) {
+export function Workspace({ archive }: { archive: Archive }) {
   const [selection, setSelection] = useState(
     () =>
       archive.experiments.reduce((primary, item) =>
@@ -268,4 +268,5 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+if (typeof document !== 'undefined')
+  createRoot(document.getElementById('root')!).render(<App />);

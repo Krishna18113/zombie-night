@@ -120,6 +120,17 @@ it('reports committed evidence without calling an interrupted cell completed and
         matrixHeartbeat: '2026-12-21T01:00:10.000Z',
         summary: { confirmed: 0, interruptions: 1 },
       });
+      expect(await (await fetch(`${path}/families`)).json()).toEqual({
+        findings: [],
+        portability: [],
+        unfinished: [],
+      });
+      expect(await (await fetch(`${path}/repairs`)).json()).toEqual([]);
+      expect(await (await fetch(`${path}/verification`)).json()).toEqual([]);
+      expect(await (await fetch(`${path}/events`)).json()).toMatchObject([
+        { stage: 'workers', event: 'worker_recovered' },
+      ]);
+      expect((await fetch(`${path}/raw-logs`)).status).toBe(404);
       expect((await fetch(path, { method: 'POST' })).status).toBe(405);
       expect(
         (await fetch(path, { headers: { origin: 'https://example.invalid' } }))
@@ -132,6 +143,67 @@ it('reports committed evidence without calling an interrupted cell completed and
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+    const repairId = `repair-${'b'.repeat(32)}`;
+    const repairDir = join(dir, repairId);
+    await mkdir(join(repairDir, 'warden'), { recursive: true });
+    const repair = new State(repairDir);
+    const warden = new State(join(repairDir, 'warden'));
+    const bounded = new State(coronerDir);
+    try {
+      repair.set('evidence', {
+        findingId: 'finding-fixture',
+        source: 'PRIVATE_SOURCE',
+      });
+      repair.set('revision', 'original');
+      repair.set('attempt-1:receipt', {
+        exitCode: null,
+        durationMs: 3,
+        timedOut: false,
+        disposition: 'interrupted',
+        model: 'gpt-6.2-sol',
+        expenditureUsd: null,
+        stdout: 'PRIVATE_LOG',
+      });
+      repair.event('tirion_interrupted');
+      warden.set('verdict', {
+        revision: 'candidate',
+        status: 'REJECTED',
+        reason: 'Regression persists',
+        analysis: null,
+      });
+      bounded.set('unfinished', [
+        {
+          fingerprint: 'budgeted',
+          affectedCellIds: [cells[1]!.id],
+          reason: 'investigation_budget_exhausted',
+        },
+      ]);
+    } finally {
+      repair.db.close();
+      warden.db.close();
+      bounded.db.close();
+    }
+    const partial = await collectShift(dir);
+    expect(partial.unfinishedInvestigations).toMatchObject([
+      { fingerprint: 'budgeted' },
+    ]);
+    expect(partial.repairs).toMatchObject([
+      {
+        id: repairId,
+        findingId: 'finding-fixture',
+        attempts: [{ disposition: 'interrupted' }],
+        verdicts: [{ stage: 'warden', status: 'REJECTED', analysis: null }],
+      },
+    ]);
+    expect(partial.recovery).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          stage: repairId,
+          event: 'tirion_interrupted',
+        }),
+      ]),
+    );
+    expect(JSON.stringify(partial)).not.toMatch(/PRIVATE_SOURCE|PRIVATE_LOG/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

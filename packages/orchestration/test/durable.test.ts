@@ -214,6 +214,70 @@ it('drains the active cell and resumes without repeating committed work', async 
   }
 });
 
+it('cleans a stale container lease before resuming the cell without replaying baseline', async () => {
+  const output = await mkdtemp(join(tmpdir(), 'graveyard-stale-test-'));
+  const id = '71824188-87df-4ccf-8c10-910de52ff8a9';
+  const calls: string[] = [];
+  let fail = true;
+  class Executor extends DockerExecutor {
+    override async prepare() {
+      return 'test-image';
+    }
+    override async removeContainer(name: string) {
+      calls.push(`cleanup:${name}`);
+    }
+    override async run(_image: string, _snapshot: string, cell: Cell) {
+      calls.push(cell.id);
+      if (cell.id !== 'baseline' && fail)
+        throw new Error('executor interrupted');
+      return {
+        exitCode: 0,
+        stdout: probePrefix + JSON.stringify(cell),
+        stderr: '',
+        durationMs: 1,
+        error: null,
+        timedOut: false,
+        outputTruncated: false,
+      };
+    }
+  }
+  const docker = new Executor();
+  try {
+    await expect(
+      startDurable(
+        {
+          allowedRoot: resolve('fixtures'),
+          target: 'disposable-smoke',
+          output,
+          command: ['npm', 'test'],
+          kind: 'fixture',
+          matrix: { zones: ['UTC'], locales: ['en-IN'] },
+        },
+        1,
+        id,
+        docker,
+      ),
+    ).rejects.toThrow('executor interrupted');
+    fail = false;
+    const { dir, report } = await resumeDurable(output, 'fixture', id, docker);
+    expect(report.results).toHaveLength(2);
+    expect(calls).toEqual([
+      'baseline',
+      'UTC_en-IN',
+      `cleanup:graveyard-${id}-UTC_en-IN`,
+      'UTC_en-IN',
+    ]);
+    const state = new State(dir);
+    try {
+      expect(state.active()).toEqual([]);
+    } finally {
+      state.db.close();
+    }
+  } finally {
+    await rm(output, { recursive: true, force: true });
+  }
+});
+
 it('does not retry timeout, missing dependency, or assertion evidence', () => {
   const execution = {
     exitCode: 1,

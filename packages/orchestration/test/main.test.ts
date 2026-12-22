@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -90,6 +90,123 @@ it('starts or resumes a shift by its UUID and reports even if investigation fail
       id,
       undefined,
       config,
+    );
+    expect(nightClerk).toHaveBeenCalledTimes(2);
+  } finally {
+    await rm(output, { recursive: true, force: true });
+  }
+});
+
+it('rejects invalid budgets and fixture-only repair authorization before starting workers', async () => {
+  const output = await mkdtemp(join(tmpdir(), 'shift-bounds-'));
+  try {
+    const config = configSchema.parse({
+      allowedRoot: output,
+      target: 'fixture',
+      output,
+      command: ['npm', 'test'],
+      kind: 'discovery',
+    });
+    vi.mocked(resolveExperiment).mockResolvedValue({
+      output,
+      config,
+      kindDir: output,
+      target: output,
+      packageName: null,
+    });
+    const args = [
+      'shift',
+      '--config',
+      'package.json',
+      '--id',
+      '71824188-87df-4ccf-8c10-910de52ff8a9',
+    ];
+    for (const invalid of ['0', '257', '1.5', 'NaN'])
+      await expect(
+        main([...args, '--investigation-limit', invalid]),
+      ).rejects.toThrow();
+    await expect(
+      main([...args, '--source', 'business-date.cjs']),
+    ).rejects.toThrow('restricted to authorized fixtures');
+    await expect(main(['shift', '--config', 'package.json'])).rejects.toThrow(
+      'Usage: durable shift',
+    );
+    expect(startDurable).not.toHaveBeenCalled();
+    expect(repair).not.toHaveBeenCalled();
+  } finally {
+    await rm(output, { recursive: true, force: true });
+  }
+});
+
+it('passes the cancellation signal and cap on resume and reports a failed matrix only if its ledger exists', async () => {
+  const output = await mkdtemp(join(tmpdir(), 'shift-partial-'));
+  try {
+    const id = '71824188-87df-4ccf-8c10-910de52ff8a9';
+    const dir = join(output, 'fixture', id);
+    const config = configSchema.parse({
+      allowedRoot: output,
+      target: 'fixture',
+      output,
+      command: ['npm', 'test'],
+      kind: 'fixture',
+    });
+    vi.mocked(resolveExperiment).mockResolvedValue({
+      output,
+      config,
+      kindDir: join(output, 'fixture'),
+      target: output,
+      packageName: null,
+    });
+    const stop = new AbortController();
+    const args = [
+      'shift',
+      '--config',
+      'package.json',
+      '--id',
+      id,
+      '--investigation-limit',
+      '3',
+    ];
+    vi.mocked(startDurable).mockRejectedValueOnce(
+      new Error('matrix interrupted'),
+    );
+    await expect(main(args, stop.signal)).rejects.toThrow('matrix interrupted');
+    expect(startDurable).toHaveBeenCalledWith(
+      expect.anything(),
+      2,
+      id,
+      undefined,
+      stop.signal,
+    );
+    expect(nightClerk).not.toHaveBeenCalled();
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, 'state.sqlite'),
+      'mock ledger; collector is mocked',
+    );
+    vi.mocked(resumeDurable).mockRejectedValueOnce(
+      new Error('matrix interrupted'),
+    );
+    await expect(main(args, stop.signal)).rejects.toThrow('matrix interrupted');
+    expect(nightClerk).toHaveBeenCalledExactlyOnceWith(dir);
+    vi.mocked(resumeDurable).mockResolvedValueOnce({ dir } as Awaited<
+      ReturnType<typeof resumeDurable>
+    >);
+    await main(args, stop.signal);
+    expect(resumeDurable).toHaveBeenLastCalledWith(
+      output,
+      'fixture',
+      id,
+      undefined,
+      config,
+      stop.signal,
+    );
+    expect(investigate).toHaveBeenCalledExactlyOnceWith(
+      dir,
+      false,
+      undefined,
+      stop.signal,
+      3,
     );
     expect(nightClerk).toHaveBeenCalledTimes(2);
   } finally {
