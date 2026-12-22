@@ -646,26 +646,34 @@ function sanitizeFixtureDiff(raw) {
       .trimEnd() + '\n'
   );
 }
-async function fixtureRepair(cells, families) {
+async function fixtureRepair(cells, families, root) {
   const handoff = validate(
     handoffSchema,
-    await jsonFile(`${repairPath}/handoff.json`),
+    await jsonFile(`${repairPath}/handoff.json`, root),
     'repair handoff',
   );
   const verdict = validate(
     wardenVerdict,
-    await jsonFile(`${repairPath}/warden/verification.json`),
+    await jsonFile(`${repairPath}/warden/verification.json`, root),
     'Warden verification',
   );
-  const stage = await ledger(`${repairPath}/warden/state.sqlite`, (db) => ({
-    verdict: validate(
-      wardenVerdict,
-      value(db, 'verdict'),
-      'committed Warden verdict',
-    ),
-    rows: rawEvents(db),
-  }));
-  const necromancer = await ledger(`${repairPath}/state.sqlite`, rawEvents);
+  const stage = await ledger(
+    `${repairPath}/warden/state.sqlite`,
+    (db) => ({
+      verdict: validate(
+        wardenVerdict,
+        value(db, 'verdict'),
+        'committed Warden verdict',
+      ),
+      rows: rawEvents(db),
+    }),
+    root,
+  );
+  const necromancer = await ledger(
+    `${repairPath}/state.sqlite`,
+    rawEvents,
+    root,
+  );
   const family = families.find(({ id }) => id === handoff.findingId);
   check(
     hash(verdict) === hash(stage.verdict) &&
@@ -698,7 +706,10 @@ async function fixtureRepair(cells, families) {
     'Unexpected fixture Sonar gate evidence',
   );
   const diff = sanitizeFixtureDiff(
-    await readFile(await evidenceFile(`${repairPath}/repair.diff`), 'utf8'),
+    await readFile(
+      await evidenceFile(`${repairPath}/repair.diff`, root),
+      'utf8',
+    ),
   );
   return {
     repair: {
@@ -734,16 +745,20 @@ const checkpoint = (source, row, description) =>
   project(source, row, `${description} (ledger #${row.seq}; not a restart).`);
 const finishedCheckpoints = (rows) =>
   rows.filter((row) => row.event === 'checkpoint' && row.phase === 'finished');
-async function nightClerkLedger(run) {
+async function nightClerkLedger(run, root) {
   if (run.kind === 'fixture') return null;
-  return ledger(`${runPath(run)}/night-clerk/state.sqlite`, (db) => ({
-    reportedAt: validate(
-      datetime,
-      value(db, 'endedAt'),
-      'Night Clerk report timestamp',
-    ),
-    rows: rawEvents(db),
-  }));
+  return ledger(
+    `${runPath(run)}/night-clerk/state.sqlite`,
+    (db) => ({
+      reportedAt: validate(
+        datetime,
+        value(db, 'endedAt'),
+        'Night Clerk report timestamp',
+      ),
+      rows: rawEvents(db),
+    }),
+    root,
+  );
 }
 
 export function projectEvents(run, primary, investigated, nightClerk, fixture) {
@@ -987,20 +1002,20 @@ const formats = [
   ['JSON', 'json'],
   ['HTML', 'html'],
 ];
-async function exportExperiment(run) {
+export async function exportExperiment(run, root = workspace) {
   const [primary, investigated, nightClerk] = await Promise.all([
-    matrix(run),
-    coroner(run),
-    nightClerkLedger(run),
+    matrix(run, root),
+    coroner(run, root),
+    nightClerkLedger(run, root),
   ]);
   const { plan, cells, finishedAt } = primary;
   const { families, analysis } =
     run.id === overnightId
-      ? await phaseFamilies(cells, investigated)
+      ? await phaseFamilies(cells, investigated, root)
       : familiesFromCoroner(run, cells, investigated, nightClerk);
   validateLinks(cells, families);
   const fixture =
-    run.kind === 'fixture' ? await fixtureRepair(cells, families) : null;
+    run.kind === 'fixture' ? await fixtureRepair(cells, families, root) : null;
   const events = projectEvents(run, primary, investigated, nightClerk, fixture);
   return {
     experiment: {
@@ -1166,16 +1181,16 @@ export function snapshots(data) {
 }
 
 const directory = 'packages/hq/public/evidence';
-async function publish(files, checkOnly) {
+async function publish(files, checkOnly, root) {
   for (const path of ['packages/hq/public', directory]) {
-    if (!checkOnly && !(await checkedPath(path, 'dir', true)))
-      await mkdir(resolve(workspace, path));
-    await checkedPath(path, 'dir');
+    if (!checkOnly && !(await checkedPath(path, 'dir', true, root)))
+      await mkdir(resolve(root, path));
+    await checkedPath(path, 'dir', false, root);
   }
   // Complete every read, projection, and validation before the first write.
   for (const [name, contents] of files) {
     const relative = `${directory}/${name}`;
-    const current = await checkedPath(relative, 'file', !checkOnly);
+    const current = await checkedPath(relative, 'file', !checkOnly, root);
     if (checkOnly) {
       check(
         contents === (await readFile(current.path, 'utf8')),
@@ -1184,16 +1199,51 @@ async function publish(files, checkOnly) {
       continue;
     }
     const temp = `${relative}.${process.pid}.tmp`;
-    await writeFile(resolve(workspace, temp), contents, {
+    await writeFile(resolve(root, temp), contents, {
       encoding: 'utf8',
       flag: 'wx',
     });
     try {
-      await rename(resolve(workspace, temp), resolve(workspace, relative));
+      await rename(resolve(root, temp), resolve(root, relative));
     } finally {
-      await rm(resolve(workspace, temp), { force: true });
+      await rm(resolve(root, temp), { force: true });
     }
   }
+}
+
+export async function generateArchive({
+  root = workspace,
+  runIds = runs.map(({ id }) => id),
+  checkOnly = false,
+} = {}) {
+  const bundles = [];
+  for (const id of runIds) {
+    const run = runs.find((candidate) => candidate.id === id);
+    check(run, 'Experiment is not allowlisted');
+    bundles.push(await exportExperiment(run, root));
+  }
+  const archive = validate(
+    archiveSchema,
+    { version: 1, experiments: bundles.map(({ experiment }) => experiment) },
+    'public archive',
+  );
+  // Make each cell/family/event its own line for Git review without pretty
+  // printing the large repeated arrays of source cell IDs inside families.
+  const compactLineJSON = (item) => JSON.stringify(item);
+  const experiments = archive.experiments.map((experiment) => {
+    const fields = Object.entries(experiment).map(([key, data]) => {
+      const content =
+        Array.isArray(data) && data.length
+          ? `[\n${data.map(compactLineJSON).join(',\n')}\n]`
+          : compactLineJSON(data);
+      return `${JSON.stringify(key)}:${content}`;
+    });
+    return `{\n${fields.join(',\n')}\n}`;
+  });
+  const json = `{"version":${archive.version},"experiments":[\n${experiments.join(',\n')}\n]}\n`;
+  const files = [...bundles.flatMap(snapshots), ['archive.json', json]];
+  await publish(files, checkOnly, root);
+  return `${checkOnly ? 'Checked' : 'Exported'} ${archive.experiments.length} experiments, ${files.length} files, archive ${Buffer.byteLength(json)} bytes (${digest(json).slice(0, 12)}).`;
 }
 
 async function main() {
@@ -1203,32 +1253,7 @@ async function main() {
       args.length === 0 || (args.length === 1 && args[0] === '--check'),
       'Usage: export-archive.mjs [--check]',
     );
-    const bundles = [];
-    for (const run of runs) bundles.push(await exportExperiment(run));
-    const archive = validate(
-      archiveSchema,
-      { version: 1, experiments: bundles.map(({ experiment }) => experiment) },
-      'public archive',
-    );
-    // Make each cell/family/event its own line for Git review without pretty
-    // printing the large repeated arrays of source cell IDs inside families.
-    const compactLineJSON = (item) => JSON.stringify(item);
-    const experiments = archive.experiments.map((experiment) => {
-      const fields = Object.entries(experiment).map(([key, data]) => {
-        const content =
-          Array.isArray(data) && data.length
-            ? `[\n${data.map(compactLineJSON).join(',\n')}\n]`
-            : compactLineJSON(data);
-        return `${JSON.stringify(key)}:${content}`;
-      });
-      return `{\n${fields.join(',\n')}\n}`;
-    });
-    const json = `{"version":${archive.version},"experiments":[\n${experiments.join(',\n')}\n]}\n`;
-    const files = [...bundles.flatMap(snapshots), ['archive.json', json]];
-    await publish(files, args.length > 0);
-    console.log(
-      `${args.length ? 'Checked' : 'Exported'} ${archive.experiments.length} experiments, ${files.length} files, archive ${Buffer.byteLength(json)} bytes (${digest(json).slice(0, 12)}).`,
-    );
+    console.log(await generateArchive({ checkOnly: args.length > 0 }));
   } catch (error) {
     // Never print input excerpts or environment-dependent absolute paths.
     console.error(

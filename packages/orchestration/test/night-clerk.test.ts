@@ -1,12 +1,13 @@
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { configSchema } from '../../schemas/src/index.js';
 import { baseline, matrix } from '../../runner/src/environment.js';
 import { collectShift, nightClerk } from '../src/night-clerk.js';
 import { State } from '../src/state.js';
 import { createMonitor } from '../src/monitor.js';
+import { main } from '../src/main.js';
 
 it('reports committed evidence without calling an interrupted cell completed and resumes report output', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'clerk-'));
@@ -204,6 +205,132 @@ it('reports committed evidence without calling an interrupted cell completed and
       ]),
     );
     expect(JSON.stringify(partial)).not.toMatch(/PRIVATE_SOURCE|PRIVATE_LOG/);
+
+    const findingId = `finding-${'a'.repeat(32)}`;
+    const fingerprint = 'c'.repeat(64);
+    const failure = {
+      cell: cells[1]!,
+      status: 'assertion_failure' as const,
+      observed: null,
+      reason: 'Business date differs',
+      durationMs: 15,
+      exitCode: 1,
+      stdout: 'PRIVATE_TRANSCRIPT',
+      stderr: '',
+      outputTruncated: false,
+    };
+    const findings = new State(coronerDir);
+    try {
+      findings.set(findingId, {
+        id: findingId,
+        fingerprint,
+        affectedCellIds: [failure.cell.id],
+        evidence: {
+          suite: 'Invariant',
+          test: 'business day uses UTC',
+          error: 'AssertionError',
+          message: failure.reason,
+          frames: [],
+          files: [],
+          fingerprint,
+        },
+        representative: failure,
+        patterns: [],
+        reproduction: 'confirmed',
+        dependency: 'timezone',
+        attempts: [{ cell: failure.cell, result: failure, matches: true }],
+        repairCandidate: true,
+        model: 'not_requested',
+        analysis: null,
+      });
+      findings.event('investigation_cancelled');
+    } finally {
+      findings.db.close();
+    }
+    const matrixState = new State(dir);
+    try {
+      const attempt = matrixState.claim(failure.cell.id, 'retry')!;
+      matrixState.settle(failure.cell.id, attempt, 'committed', failure);
+      matrixState.set('finishedAt', '2026-12-21T01:00:30.000Z');
+    } finally {
+      matrixState.db.close();
+    }
+    const stage = new State(repairDir);
+    const retry = join(repairDir, 'w2');
+    await mkdir(retry);
+    const reviewer = new State(retry);
+    try {
+      stage.set('evidence', { findingId });
+      stage.set('attempt-2:receipt', {
+        exitCode: 0,
+        durationMs: 2,
+        timedOut: false,
+        disposition: 'completed',
+        model: 'gpt-6.2-sol',
+        expenditureUsd: 0.25,
+      });
+      reviewer.event('verification_interrupted');
+      const interrupted = await collectShift(dir);
+      expect(interrupted.unresolved).toEqual([findingId]);
+      expect(interrupted.recovery).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            stage: `${repairId}/w2`,
+            event: 'verification_interrupted',
+          }),
+        ]),
+      );
+      reviewer.set('verdict', {
+        revision: 'candidate2',
+        status: 'VERIFIED',
+        reason: 'Gate and regression passed',
+        analysis: {
+          project: 'fixture',
+          revision: 'candidate2',
+          taskId: 'task',
+          analysisId: 'analysis',
+          gate: 'OK',
+          conditions: [],
+          issues: [],
+          url: 'https://example.invalid',
+          timestamp: '2026-12-21T01:01:00.000Z',
+        },
+      });
+    } finally {
+      reviewer.db.close();
+      stage.db.close();
+    }
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await main(['shift-status', '--run-dir', dir]);
+      expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({
+        planned: 2,
+        attempted: 2,
+        completed: 2,
+        failed: 1,
+        matrixFinishedAt: '2026-12-21T01:00:30.000Z',
+      });
+      await main(['night-clerk', '--run-dir', dir]);
+      expect(log.mock.calls[1]).toEqual([folder]);
+      await expect(main(['night-clerk'])).rejects.toThrow(
+        'Usage: durable night-clerk',
+      );
+    } finally {
+      log.mockRestore();
+    }
+    const revised = await readFile(join(folder, 'morning.json'), 'utf8');
+    expect(revised).not.toBe(json);
+    expect(revised).not.toContain('PRIVATE_TRANSCRIPT');
+    expect(JSON.parse(revised)).toMatchObject({
+      confirmedFindings: 1,
+      unresolved: [],
+      matrixElapsedMs: 30000,
+      model: { tirionAttempts: 2, recordedCharges: 1, recordedUsd: 0.25 },
+      findings: [
+        { attempts: [{ status: 'assertion_failure', matches: true }] },
+      ],
+      repairs: [{ verdicts: [{ status: 'REJECTED' }, { status: 'VERIFIED' }] }],
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
