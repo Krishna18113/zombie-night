@@ -8,6 +8,7 @@ import { investigate } from './coroner.js';
 import { repair } from './necromancer.js';
 import { verifyRepair } from './warden.js';
 import { collectShift, nightClerk } from './night-clerk.js';
+import { analyzeArchive } from './root-cause.js';
 import { resolveExperiment } from '../../runner/src/experiment.js';
 import { z } from 'zod';
 
@@ -34,6 +35,37 @@ async function readConfig(path: string): Promise<unknown> {
 
 export async function main(argv = process.argv.slice(2)) {
   const [action, ...args] = argv;
+  if (action === 'analyze-archive') {
+    const { values } = parseArgs({
+      args,
+      options: {
+        'run-dir': { type: 'string' },
+        output: { type: 'string' },
+        'wall-ms': { type: 'string' },
+        'max-cells': { type: 'string' },
+        'max-log-bytes': { type: 'string' },
+        representatives: { type: 'string' },
+      },
+    });
+    if (!values['run-dir'] || !values.output)
+      throw new Error(
+        'Usage: durable analyze-archive --run-dir PATH --output PATH',
+      );
+    const settings = Object.fromEntries(
+      Object.entries({
+        wallMs: values['wall-ms'],
+        maxCells: values['max-cells'],
+        maxLogBytes: values['max-log-bytes'],
+        representatives: values.representatives,
+      })
+        .filter(([, value]) => value !== undefined)
+        .map(([key, value]) => [key, Number(value)]),
+    );
+    console.log(
+      await analyzeArchive(values['run-dir'], values.output, settings),
+    );
+    return;
+  }
   if (action === 'night-clerk' || action === 'shift-status') {
     const { values } = parseArgs({
       args,

@@ -13,3 +13,17 @@ npm run durable -- shift --config docs/date-fns-overnight.json --id 34df4ada-695
 ```
 
 Monitor committed progress with `npm run durable -- shift-status --run-dir runs/discovery/34df4ada-6957-4ae4-a132-ec26c1b776d2`. The live timestamped event ledger is in `state.sqlite`, and the export is `events.jsonl`. The reports are in `night-clerk/` under that directory. This command runs without Gemini, candidate Sonar credentials, or a Tirion repair worker; there is no authorized application repair for known test portability issues.
+
+## Phase 6.1: analyze the completed archive
+
+After `npm run build`, run from the repository root:
+
+```powershell
+npm run durable -- analyze-archive --run-dir runs/discovery/34df4ada-6957-4ae4-a132-ec26c1b776d2 --output runs/phase61-34df4ada
+```
+
+This reads the archived logs and the committed Coroner ledger without launching Docker or rewriting the original run. The output directory must be separate from the archive and its parent must already exist. The command writes `morning.json`, `morning.md`, and `morning.html`. The JSON preserves family, original fingerprint, and cell IDs, including selected archived controls and Coroner reproductions where available.
+
+`--wall-ms` (default `600000`) and `--max-cells` (default `2000`) limit new indexing per invocation. The wall budget is checked between cells; input loading and report writing are not interrupted. `--max-log-bytes` (default `4000000`) limits inspection per cell and `--representatives` (default `4`) limits samples per family. A SIGINT or SIGTERM stops indexing at a committed cell boundary and emits a partial report. Repeat the command with the same output to continue. Use a fresh output if the per-cell log limit or archive inputs change.
+
+Portability classification requires matching the pinned assertion and default-locale implementation, a same-zone archived English pass, and agreement with the analysis host's Intl outputs. A mismatch or absent evidence stays unresolved; the oracle is not a substitute for reproduction in the pinned image. Archive mode does not submit repairs. Any future repair handoff requires independent evidence of an application contract violation and explicit workspace authorization; Warden must independently verify the regression and the candidate's revision-bound SonarQube gate before acceptance.
