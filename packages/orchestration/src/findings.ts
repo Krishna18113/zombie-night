@@ -6,6 +6,8 @@ import {
   type Result,
 } from '../../schemas/src/index.js';
 
+import { jestAssertions } from '../../runner/src/result.js';
+
 export const evidenceSchema = z.object({
   suite: z.string().nullable(),
   test: z.string().nullable(),
@@ -74,6 +76,30 @@ export const coronerReportSchema = z.object({
   kind: z.enum(['fixture', 'discovery']),
   findings: z.array(findingSchema),
   diagnostics: z.array(diagnosticSchema),
+  portabilityFamilies: z
+    .array(
+      z.object({
+        id: z.string(),
+        classification: z.literal('Test portability issue'),
+        expectedBehavior: z.literal('Expected environmental behavior'),
+        variants: z.array(
+          z.object({
+            fingerprint: z.string(),
+            affectedCellIds: z.array(z.string()),
+          }),
+        ),
+      }),
+    )
+    .optional(),
+  unfinished: z
+    .array(
+      z.object({
+        fingerprint: z.string(),
+        affectedCellIds: z.array(z.string()),
+        reason: z.literal('investigation_budget_exhausted'),
+      }),
+    )
+    .optional(),
 });
 export type Evidence = z.infer<typeof evidenceSchema>;
 export type Finding = z.infer<typeof findingSchema>;
@@ -124,6 +150,18 @@ export function assertions(result: Result): Evidence[] {
     chunks.at(-1)!.push(line);
   }
   const resultEvidence = new Map<string, Evidence>();
+  for (const { suite, test, matcher } of jestAssertions(text)) {
+    const fields = {
+      suite: normalize(suite),
+      test: normalize(test),
+      error: 'JestAssertion',
+      message: normalize(matcher),
+      frames: [],
+      files: [suite],
+    };
+    const fingerprint = hash(fields);
+    resultEvidence.set(fingerprint, { ...fields, fingerprint });
+  }
   for (const lines of chunks) {
     const trimmed = lines.map((line) => line.trimStart());
     const assertion = trimmed

@@ -10,7 +10,11 @@ import {
   type AgentWorkflowCheckpoint,
 } from '@future-agi/omega-core/workflow';
 import { z } from 'zod';
-import { reportSchema, type Cell } from '../../schemas/src/index.js';
+import {
+  reportSchema,
+  type Cell,
+  type Config,
+} from '../../schemas/src/index.js';
 import { DockerExecutor } from '../../runner/src/docker.js';
 import { baseline, matrix } from '../../runner/src/environment.js';
 import {
@@ -18,7 +22,7 @@ import {
   resolveExperiment,
 } from '../../runner/src/experiment.js';
 import { createRunDirectory } from '../../runner/src/persistence.js';
-import type { Execution } from '../../runner/src/process.js';
+import { execute, type Execution } from '../../runner/src/process.js';
 import { parseResult } from '../../runner/src/result.js';
 import { lockRun, planSchema, State, type Plan } from './state.js';
 
@@ -71,12 +75,36 @@ export async function startDurable(
   concurrency = 2,
   id: string = randomUUID(),
   docker = new DockerExecutor(),
+  stop?: AbortSignal,
 ) {
+  stop?.throwIfAborted();
   const runId = z.uuid().parse(id);
   const workers = planSchema.shape.workers.parse(concurrency);
   const { config, target, output, packageName } =
     await resolveExperiment(input);
+  if (config.provenance) {
+    const git = (...args: string[]) =>
+      execute('git', ['-C', target, ...args], 15_000);
+    const [head, remote, changes] = await Promise.all([
+      git('rev-parse', 'HEAD'),
+      git('remote', 'get-url', 'origin'),
+      git('status', '--porcelain', '--untracked-files=all', '--ignored'),
+    ]);
+    if (
+      head.exitCode !== 0 ||
+      head.stdout.trim() !== config.provenance.revision ||
+      remote.exitCode !== 0 ||
+      remote.stdout.trim() !== config.provenance.repository ||
+      changes.exitCode !== 0 ||
+      changes.outputTruncated ||
+      changes.stdout.trim()
+    )
+      throw new Error(
+        'Target provenance requires a clean checkout at the configured origin and revision',
+      );
+  }
   const image = await docker.prepare(config.image);
+  stop?.throwIfAborted();
   const dir = await createRunDirectory(output, config.kind, runId);
   return withState(dir, async (state) => {
     const snapshot = join(dir, 'snapshot');
@@ -90,7 +118,9 @@ export async function startDurable(
       packageName,
       workers,
       digest: await snapshotDigest(snapshot),
-      cells: [baseline, ...matrix()],
+      executionMode:
+        docker.constructor === DockerExecutor ? 'docker' : 'custom_executor',
+      cells: [{ ...baseline, ...config.baseline }, ...matrix(config.matrix)],
       startedAt: new Date().toISOString(),
     });
     state.transaction(() => {
@@ -101,7 +131,7 @@ export async function startDurable(
         snapshotDigest: plan.digest,
       });
     });
-    return runPlan(dir, state, plan, docker, false);
+    return runPlan(dir, state, plan, docker, false, stop);
   });
 }
 
@@ -110,6 +140,8 @@ export async function resumeDurable(
   category: string,
   id: string,
   docker = new DockerExecutor(),
+  expectedConfig?: Config,
+  stop?: AbortSignal,
 ) {
   const root = await realpath(output);
   const kind = z.enum(['fixture', 'discovery']).parse(category);
@@ -126,9 +158,14 @@ export async function resumeDurable(
     const plan = planSchema.parse(state.get('plan'));
     if (plan.runId !== runId || plan.config.kind !== kind)
       throw new Error('Persisted experiment identity mismatch');
+    if (
+      expectedConfig &&
+      JSON.stringify(plan.config) !== JSON.stringify(expectedConfig)
+    )
+      throw new Error('Resume with the original shift configuration');
     if ((await snapshotDigest(join(dir, 'snapshot'))) !== plan.digest)
       throw new Error('Durable snapshot integrity check failed');
-    return runPlan(dir, state, plan, docker, true);
+    return runPlan(dir, state, plan, docker, true, stop);
   });
 }
 
@@ -152,11 +189,13 @@ async function runCell(
   plan: Plan,
   cell: Cell,
   docker: DockerExecutor,
+  stop?: AbortSignal,
 ) {
   const container = `graveyard-${plan.runId}-${cell.id}`;
   while (!state.result(cell.id)) {
     const { retries, retryAt } = state.history(cell.id);
     if (retryAt > Date.now()) await delay(retryAt - Date.now());
+    stop?.throwIfAborted();
     const attempt = state.claim(cell.id, container);
     if (attempt === undefined) return;
     const execution = await docker.run(
@@ -189,10 +228,23 @@ async function runPlan(
   plan: Plan,
   docker: DockerExecutor,
   restarting: boolean,
+  stop?: AbortSignal,
 ) {
   const complete = state.get('finishedAt');
+  let heartbeat: NodeJS.Timeout | undefined;
   try {
     if (!complete) {
+      const pulse = () =>
+        state.set('matrixHeartbeat', new Date().toISOString());
+      pulse();
+      heartbeat = setInterval(() => {
+        try {
+          pulse();
+        } catch {
+          clearInterval(heartbeat);
+          console.error('Unable to persist matrix heartbeat');
+        }
+      }, 10_000).unref();
       const active = state.active();
       state.event(restarting ? 'experiment_restarting' : 'experiment_started', {
         active: active.map(({ cell }) => cell),
@@ -221,7 +273,9 @@ async function runPlan(
             if (runId !== plan.runId)
               throw new Error('Workflow input identity mismatch');
             const outcomes = await Promise.allSettled(
-              batch.map((cell) => runCell(dir, state, plan, cell, docker)),
+              batch.map((cell) =>
+                runCell(dir, state, plan, cell, docker, stop),
+              ),
             );
             for (const outcome of outcomes)
               if (outcome.status === 'rejected') throw outcome.reason;
@@ -241,6 +295,9 @@ async function runPlan(
       const runtime = createOmega({ tools }).runtime;
       const runner = new AgentWorkflowRunner({
         runtime,
+        // One superstep per persisted batch plus workflow boundaries.
+        maxSupersteps: batches.length + 2,
+        superstepBudget: 'per-invocation',
         durability: 'sync',
         onCheckpoint: (checkpoint) => state.checkpoint(checkpoint),
       });
@@ -259,7 +316,7 @@ async function runPlan(
           plan.cells.some(({ id }) => !state.result(id))
         )
           throw new Error(
-            `Omega workflow did not finish all cells (${outcome.status}): ${outcome.steps.find((step) => step.error)?.error ?? outcome.statusReason ?? 'incomplete'}`,
+            `Omega workflow did not finish all cells (${outcome.status}): ${outcome.steps.find((step) => step.error)?.error ?? outcome.statusReason ?? outcome.stopReason ?? 'incomplete'}`,
           );
       }
       state.transaction(() => {
@@ -279,9 +336,11 @@ async function runPlan(
     );
     return { dir, report };
   } catch (error) {
-    state.event('experiment_stopped');
+    state.event(stop?.aborted ? 'experiment_cancelled' : 'experiment_stopped');
     throw error;
   } finally {
+    clearInterval(heartbeat);
+    if (!complete) state.set('matrixHeartbeat', null);
     await atomicWrite(join(dir, 'events.jsonl'), state.jsonl(plan.runId));
   }
 }

@@ -18,7 +18,14 @@ export const planSchema = z.object({
   packageName: z.string().nullable(),
   workers: z.number().int().min(1).max(4),
   digest: z.string(),
-  cells: z.array(cellSchema).length(21),
+  executionMode: z.enum(['docker', 'custom_executor']).optional(),
+  cells: z
+    .array(cellSchema)
+    .min(2)
+    .max(1191)
+    .refine(
+      (cells) => new Set(cells.map(({ id }) => id)).size === cells.length,
+    ),
   startedAt: z.iso.datetime(),
 });
 export type Plan = z.infer<typeof planSchema>;

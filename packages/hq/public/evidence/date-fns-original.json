@@ -1,0 +1,37 @@
+{
+  "id": "6960153e-c810-4df8-864c-d37c8fd0d96c",
+  "label": "date-fns 4.1.0 · Original shift",
+  "kind": "discovery",
+  "repository": "https://github.com/date-fns/date-fns.git",
+  "revision": "313b902b9a72c64501074db9bc2b9897d2db5140",
+  "startedAt": "2026-12-21T14:01:20.981Z",
+  "matrixFinishedAt": "2026-12-21T14:10:06.421Z",
+  "updatedAt": "2026-12-21T17:56:12.746Z",
+  "matrix": {
+    "planned": 21,
+    "completed": 21,
+    "passed": 11,
+    "failed": 10
+  },
+  "analysis": {
+    "inspectedCells": 21,
+    "assertionFingerprints": 154,
+    "committedCoronerFindings": 154,
+    "stopReason": "complete",
+    "confirmedCoronerFindings": 154,
+    "fingerprintsWithoutCommittedFinding": 0
+  },
+  "families": {
+    "Verified application defect": 0,
+    "Test portability issue": 7,
+    "Expected environmental behavior": 0,
+    "Infrastructure failure": 0,
+    "Unresolved finding": 147
+  },
+  "repairs": [],
+  "notes": [
+    "The original overview described the first seven documented German locale portability findings. The final Coroner ledger contains 154 reproduced, locale-dependent fingerprints across German and Japanese cells. The remaining fingerprints are unresolved here, not application defects.",
+    "Families here follow the original Coroner fingerprints rather than the later Phase 6.1 grouping rules."
+  ],
+  "fullEvidence": "archive.json"
+}

@@ -1,5 +1,5 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { runAgent } from '@future-agi/omega-sdk';
@@ -7,6 +7,12 @@ import { resumeDurable, startDurable } from './durable.js';
 import { investigate } from './coroner.js';
 import { repair } from './necromancer.js';
 import { verifyRepair } from './warden.js';
+import { collectShift, nightClerk } from './night-clerk.js';
+import { createMonitor } from './monitor.js';
+import { commitFixtureHandoff } from './fixture-handoff.js';
+import { analyzeArchive } from './root-cause.js';
+import { resolveExperiment } from '../../runner/src/experiment.js';
+import { z } from 'zod';
 
 async function readConfig(path: string): Promise<unknown> {
   const root = await realpath(process.cwd());
@@ -29,8 +35,187 @@ async function readConfig(path: string): Promise<unknown> {
   return JSON.parse(await readFile(canonical, 'utf8')) as unknown;
 }
 
-export async function main(argv = process.argv.slice(2)) {
+export async function main(argv = process.argv.slice(2), stop?: AbortSignal) {
   const [action, ...args] = argv;
+  if (action === 'monitor') {
+    const { values } = parseArgs({
+      args,
+      options: {
+        'run-dir': { type: 'string', multiple: true },
+        port: { type: 'string' },
+      },
+    });
+    const port = z
+      .number()
+      .int()
+      .min(1024)
+      .max(65535)
+      .parse(Number(values.port ?? '8080'));
+    const server = await createMonitor(values['run-dir'] ?? []);
+    server.maxConnections = 8;
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', resolve);
+    });
+    console.log(
+      `Read-only shift monitor: http://127.0.0.1:${port}/experiments`,
+    );
+    return;
+  }
+  if (action === 'analyze-archive') {
+    const { values } = parseArgs({
+      args,
+      options: {
+        'run-dir': { type: 'string' },
+        output: { type: 'string' },
+        'wall-ms': { type: 'string' },
+        'max-cells': { type: 'string' },
+        'max-log-bytes': { type: 'string' },
+        representatives: { type: 'string' },
+      },
+    });
+    if (!values['run-dir'] || !values.output)
+      throw new Error(
+        'Usage: durable analyze-archive --run-dir PATH --output PATH',
+      );
+    const settings = Object.fromEntries(
+      Object.entries({
+        wallMs: values['wall-ms'],
+        maxCells: values['max-cells'],
+        maxLogBytes: values['max-log-bytes'],
+        representatives: values.representatives,
+      })
+        .filter(([, value]) => value !== undefined)
+        .map(([key, value]) => [key, Number(value)]),
+    );
+    console.log(
+      await analyzeArchive(values['run-dir'], values.output, settings),
+    );
+    return;
+  }
+  if (action === 'night-clerk' || action === 'shift-status') {
+    const { values } = parseArgs({
+      args,
+      options: { 'run-dir': { type: 'string' } },
+    });
+    if (!values['run-dir'])
+      throw new Error('Usage: durable night-clerk --run-dir PATH');
+    if (action === 'shift-status') {
+      const { environments, runId, matrixFinishedAt } = await collectShift(
+        values['run-dir'],
+      );
+      const { planned, attempted, completed, passed, failed } = environments;
+      console.log(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          runId,
+          planned,
+          attempted,
+          completed,
+          passed,
+          failed,
+          matrixFinishedAt,
+        }),
+      );
+    } else console.log(await nightClerk(values['run-dir']));
+    return;
+  }
+  if (action === 'shift') {
+    const { values } = parseArgs({
+      args,
+      options: {
+        config: { type: 'string' },
+        id: { type: 'string' },
+        workers: { type: 'string' },
+        source: { type: 'string', multiple: true },
+        'investigation-limit': { type: 'string' },
+      },
+    });
+    if (!values.config || !values.id)
+      throw new Error(
+        'Usage: durable shift --config FILE --id UUID [--workers 1-4] [--source FILE]',
+      );
+    const id = z.uuid().parse(values.id);
+    const input = await readConfig(values.config);
+    const { output, config } = await resolveExperiment(input);
+    if (values.source?.length && config.kind !== 'fixture')
+      throw new Error(
+        'Automatic shift repairs are restricted to authorized fixtures',
+      );
+    if (values.source?.length && values['investigation-limit'] !== undefined)
+      throw new Error(
+        'Investigation cap is supported for read-only shifts only',
+      );
+    const limit =
+      values['investigation-limit'] === undefined
+        ? undefined
+        : z
+            .number()
+            .int()
+            .min(1)
+            .max(256)
+            .parse(Number(values['investigation-limit']));
+    const expected = join(output, config.kind, id);
+    const existing = await lstat(expected).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return false;
+        throw error;
+      },
+    );
+    const workers = values.workers === undefined ? 2 : Number(values.workers);
+    let dir: string | undefined;
+    try {
+      ({ dir } = existing
+        ? await resumeDurable(
+            output,
+            config.kind,
+            id,
+            undefined,
+            config,
+            ...(stop ? [stop] : []),
+          )
+        : stop
+          ? await startDurable(input, workers, id, undefined, stop)
+          : await startDurable(input, workers, id));
+      if (values.source?.length)
+        await main(
+          [
+            'lifecycle',
+            '--run-dir',
+            dir,
+            '--repair-limit',
+            '2',
+            ...values.source.flatMap((path) => ['--source', path]),
+          ],
+          stop,
+        );
+      else if (stop || limit !== undefined)
+        await investigate(dir, false, undefined, stop, limit);
+      else await investigate(dir, false);
+    } catch (error) {
+      if (!dir) {
+        try {
+          if ((await lstat(join(expected, 'state.sqlite'))).isFile())
+            console.log(await nightClerk(expected));
+        } catch (reportError) {
+          if ((reportError as NodeJS.ErrnoException).code !== 'ENOENT')
+            console.error('Unable to generate partial matrix report');
+        }
+      }
+      throw error;
+    } finally {
+      if (dir)
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            runId: id,
+            report: await nightClerk(dir),
+          }),
+        );
+    }
+    return;
+  }
   if (action === 'warden' || action === 'lifecycle') {
     const { values } = parseArgs({
       args,
@@ -41,6 +226,7 @@ export async function main(argv = process.argv.slice(2)) {
         id: { type: 'string' },
         source: { type: 'string', multiple: true },
         'sonar-task': { type: 'string' },
+        'repair-limit': { type: 'string' },
       },
     });
     const requestedTask = values['sonar-task'];
@@ -75,10 +261,21 @@ export async function main(argv = process.argv.slice(2)) {
         values['run-dir'] ??
         (await startDurable(await readConfig(values.config!), 2, values.id))
           .dir;
-      const report = await investigate(dir, false);
-      for (const finding of report.findings.filter(
-        (item) => item.repairCandidate,
-      )) {
+      const report = stop
+        ? await investigate(dir, false, undefined, stop)
+        : await investigate(dir, false);
+      const limit =
+        values['repair-limit'] === undefined
+          ? report.findings.length
+          : z
+              .number()
+              .int()
+              .min(1)
+              .max(2)
+              .parse(Number(values['repair-limit']));
+      const candidates = await commitFixtureHandoff(dir, report, values.source);
+      for (const finding of candidates.slice(0, limit)) {
+        stop?.throwIfAborted();
         const scope = values.source;
         let candidate = await repair(dir, finding.id, { scope });
         let result =
@@ -86,6 +283,7 @@ export async function main(argv = process.argv.slice(2)) {
             ? await verifyRepair(dir, candidate.repairId)
             : undefined;
         if (result?.status === 'REJECTED' && result.remainingAttempts > 0) {
+          stop?.throwIfAborted();
           candidate = await repair(dir, finding.id, {
             scope,
             retryRejected: true,
@@ -255,10 +453,23 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  main().catch((error: unknown) => {
-    console.error(
-      error instanceof Error ? error.message : 'Durable execution failed',
-    );
-    process.exitCode = 2;
-  });
+  const controller = new AbortController();
+  const cancel = () => controller.abort(new Error('Graceful stop requested'));
+  const supervised = process.argv[2] === 'shift';
+  if (supervised) {
+    process.on('SIGINT', cancel);
+    process.on('SIGTERM', cancel);
+  }
+  main(undefined, supervised ? controller.signal : undefined)
+    .catch((error: unknown) => {
+      console.error(
+        error instanceof Error ? error.message : 'Durable execution failed',
+      );
+      process.exitCode = controller.signal.aborted ? 130 : 2;
+    })
+    .finally(() => {
+      process.off('SIGINT', cancel);
+      process.off('SIGTERM', cancel);
+      if (controller.signal.aborted) process.exitCode = 130;
+    });
 }

@@ -1,0 +1,420 @@
+.aftercare {
+  display: grid;
+  min-width: 0;
+  gap: 1.15rem;
+}
+.aftercare-heading {
+  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: clamp(1.25rem, 3vw, 2.1rem);
+  border-top: 2px solid var(--accent);
+  background:
+    repeating-linear-gradient(
+        135deg,
+        transparent 0 7px,
+        color-mix(in srgb, var(--accent) 8%, transparent) 7px 8px
+      )
+      top right / 8rem 5px no-repeat,
+    var(--surface);
+}
+.aftercare-heading h1 {
+  margin: 0.25rem 0 0.5rem;
+  font-size: clamp(2rem, 4.6vw, 3.55rem);
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+}
+.aftercare-heading h1 span {
+  color: var(--accent);
+}
+.aftercare-heading p {
+  margin: 0;
+  max-width: 65ch;
+}
+.aftercare-panel {
+  padding: clamp(1rem, 2.6vw, 1.45rem);
+}
+.aftercare-section-title {
+  margin-bottom: 0.75rem;
+}
+.aftercare-section-title h2,
+.aftercare > .empty h2 {
+  font-weight: 650;
+  color: var(--text);
+  font-size: 1.2rem;
+}
+.aftercare .aftercare-warning {
+  color: var(--warning);
+}
+.aftercare .aftercare-danger {
+  color: var(--danger);
+}
+.aftercare .aftercare-success {
+  color: var(--success);
+}
+.aftercare .chip.aftercare-warning {
+  border-color: color-mix(in srgb, var(--warning) 35%, var(--border));
+}
+.aftercare .chip.aftercare-success {
+  border-color: color-mix(in srgb, var(--success) 35%, var(--border));
+}
+.aftercare .chip.aftercare-danger {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+}
+.aftercare-split {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: 0.65rem;
+}
+.aftercare-report-grid,
+.aftercare-repair-grid {
+  display: grid;
+  align-items: stretch;
+  gap: 1rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.aftercare-repair-grid {
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+}
+.aftercare-repair {
+  display: grid;
+  gap: 0.8rem;
+}
+.aftercare-identifiers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem 1rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.9rem;
+}
+.aftercare-identifiers dd {
+  font-size: 0.85rem;
+  margin: 0.2rem 0 0;
+  overflow-wrap: anywhere;
+}
+.aftercare-chip-list,
+.aftercare-plain-list,
+.aftercare-receipts,
+.aftercare-snapshots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.aftercare-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.aftercare-inset {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  min-width: 0;
+  padding: 0.85rem;
+}
+.aftercare-inset h3 {
+  font-weight: 650;
+  margin-bottom: 0.55rem;
+}
+.aftercare-inset p {
+  margin-bottom: 0.6rem;
+}
+.aftercare-diff-scroll {
+  max-height: 30rem;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.aftercare-diff {
+  margin: 0;
+  overflow: visible;
+  min-width: max-content;
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.aftercare-diff span {
+  display: block;
+  padding-inline: 0.6rem;
+  min-height: 1.5em;
+}
+.aftercare-diff-meta {
+  color: var(--accent);
+  background: var(--surface);
+}
+.aftercare-diff-hunk {
+  color: var(--muted);
+  background: var(--surface);
+}
+.aftercare-diff-add {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 9%, var(--bg));
+}
+.aftercare-diff-remove {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 9%, var(--bg));
+}
+.aftercare-probes {
+  display: grid;
+  gap: 0.65rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.aftercare-probe {
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--border);
+  padding-top: 0.6rem;
+}
+.aftercare-probe dd {
+  margin: 0.35rem 0 0;
+}
+.aftercare-probe dd > .mono {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+}
+.aftercare-probe p {
+  font-size: 0.8rem;
+  margin: 0.25rem 0 0;
+}
+.aftercare-gate {
+  display: grid;
+  gap: 0.26rem;
+  padding-top: 0.65rem;
+  margin-top: 0.65rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+.aftercare-timing {
+  display: grid;
+  gap: 0.8rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 0.6rem;
+}
+.aftercare-timing > div {
+  display: grid;
+  align-content: start;
+  gap: 0.28rem;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--accent);
+  background: var(--bg);
+  border-radius: 4px;
+  padding: 0.8rem 0.9rem;
+}
+.aftercare-timing strong {
+  font-size: clamp(1.15rem, 2.4vw, 1.65rem);
+  font-variant-numeric: tabular-nums;
+}
+.aftercare-timing p {
+  font-size: 0.82rem;
+  margin: 0;
+}
+.aftercare-intervals summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 0.84rem;
+  padding: 0.25rem 0;
+}
+.aftercare-intervals .table-scroll {
+  margin-top: 0.45rem;
+}
+.aftercare-clock,
+.aftercare-pagination > div {
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+}
+.aftercare-clock {
+  color: var(--muted);
+}
+.aftercare-clock button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+}
+.aftercare-clock button,
+.aftercare-pagination button {
+  font-size: 0.82rem;
+}
+.aftercare-pagination button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.aftercare-filters {
+  display: grid;
+  gap: 0.65rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr);
+  margin-bottom: 0.85rem;
+}
+.aftercare-filters label {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+.aftercare-filters select,
+.aftercare-filters input {
+  width: 100%;
+  min-width: 0;
+}
+.aftercare-table {
+  width: 100%;
+  min-width: 39rem;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.aftercare-table th,
+.aftercare-table td {
+  text-align: left;
+  padding: 0.55rem 0.65rem;
+  border-block-end: 1px solid var(--border);
+  vertical-align: top;
+}
+.aftercare-table thead {
+  background: var(--bg);
+  color: var(--muted);
+}
+.aftercare-table thead th {
+  white-space: nowrap;
+  font: 600 0.7rem/1.4 var(--tech, monospace);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.aftercare-table time {
+  white-space: nowrap;
+}
+.aftercare-table tbody th {
+  font-weight: 550;
+  text-transform: none;
+}
+.aftercare-table tbody td:last-child {
+  min-width: 12rem;
+  overflow-wrap: anywhere;
+}
+.aftercare-table tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--bg) 40%, var(--surface));
+}
+.aftercare-pagination {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.7rem;
+  font-size: 0.75rem;
+}
+.aftercare-coverage {
+  display: grid;
+  gap: 0.3rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.7rem 0.8rem;
+  font-size: 0.82rem;
+}
+.aftercare-coverage .aftercare-split {
+  align-items: baseline;
+}
+.aftercare-coverage strong {
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+.aftercare-coverage progress {
+  width: 100%;
+  accent-color: var(--success);
+}
+.aftercare-facts {
+  display: grid;
+  margin-block: 0.6rem;
+}
+.aftercare-facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.6rem;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  padding-block: 0.48rem;
+  font-size: 0.85rem;
+}
+.aftercare-facts dt {
+  color: var(--muted);
+}
+.aftercare-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.aftercare-link {
+  align-items: center;
+  color: var(--accent);
+  display: inline-flex;
+  gap: 0.35rem;
+  margin-top: 0.55rem;
+  font-size: 0.84rem;
+  text-decoration: underline;
+}
+.aftercare-receipts {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.8rem;
+}
+.aftercare-receipts li {
+  border-left: 2px solid var(--accent);
+  background: var(--bg);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.75rem;
+  padding: 0.4rem 0.65rem;
+  font-size: 0.8rem;
+}
+.aftercare-receipts .aftercare-receipt-warning {
+  border-left-color: var(--warning);
+}
+.aftercare-receipts li > span {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+.aftercare-snapshots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  margin-top: 0.8rem;
+  gap: 0.5rem;
+}
+.aftercare-snapshots a {
+  align-items: center;
+  display: grid;
+  grid-template-columns: max-content 1fr max-content;
+  gap: 0.35rem 0.6rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.7rem;
+}
+.aftercare-snapshots a:hover {
+  border-color: var(--accent);
+}
+.aftercare-snapshots svg {
+  color: var(--accent);
+}
+.aftercare-snapshots a > span {
+  grid-area: 2 / 2 / 3 / 4;
+  overflow-wrap: anywhere;
+  font-size: 0.75rem;
+}
+@media (max-width: 850px) {
+  .aftercare-repair-grid,
+  .aftercare-report-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 560px) {
+  .aftercare-filters,
+  .aftercare-timing,
+  .aftercare-identifiers {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

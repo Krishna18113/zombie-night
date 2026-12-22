@@ -1,14 +1,33 @@
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { configSchema } from '../../schemas/src/index.js';
+import { resolveExperiment } from '../../runner/src/experiment.js';
+import { nightClerk } from '../src/night-clerk.js';
 import { main } from '../src/main.js';
-import { startDurable } from '../src/durable.js';
+import { resumeDurable, startDurable } from '../src/durable.js';
 import { investigate } from '../src/coroner.js';
 import { repair } from '../src/necromancer.js';
 import { verifyRepair } from '../src/warden.js';
 
-vi.mock('../src/durable.js', () => ({ startDurable: vi.fn() }));
+vi.mock('../src/durable.js', () => ({
+  startDurable: vi.fn(),
+  resumeDurable: vi.fn(),
+}));
+vi.mock('../../runner/src/experiment.js', () => ({
+  resolveExperiment: vi.fn(),
+}));
+vi.mock('../src/night-clerk.js', () => ({ nightClerk: vi.fn() }));
 vi.mock('../src/coroner.js', () => ({ investigate: vi.fn() }));
 vi.mock('../src/necromancer.js', () => ({ repair: vi.fn() }));
 vi.mock('../src/warden.js', () => ({ verifyRepair: vi.fn() }));
+vi.mock('../src/fixture-handoff.js', () => ({
+  commitFixtureHandoff: async (
+    _dir: string,
+    report: Awaited<ReturnType<typeof investigate>>,
+  ) => report.findings.filter(({ repairCandidate }) => repairCandidate),
+}));
 const exitCode = process.exitCode;
 
 beforeEach(() => {
@@ -19,6 +38,63 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   process.exitCode = exitCode;
+});
+
+it('starts or resumes a shift by its UUID and reports even if investigation fails', async () => {
+  const output = await mkdtemp(join(tmpdir(), 'shift-cli-'));
+  try {
+    const id = '71824188-87df-4ccf-8c10-910de52ff8a9';
+    const config = configSchema.parse({
+      allowedRoot: output,
+      target: 'fixture',
+      output,
+      command: ['node', '--test'],
+      kind: 'fixture',
+    });
+    const kindDir = join(output, config.kind);
+    const dir = join(kindDir, id);
+    const durable = { dir } as Awaited<ReturnType<typeof startDurable>>;
+    vi.mocked(resolveExperiment).mockResolvedValue({
+      output,
+      config,
+      kindDir,
+      target: dir,
+      packageName: null,
+    });
+    vi.mocked(startDurable).mockResolvedValue(durable);
+    vi.mocked(resumeDurable).mockResolvedValue(durable);
+    vi.mocked(nightClerk).mockResolvedValue(join(dir, 'night-clerk'));
+    const command = [
+      'shift',
+      '--config',
+      'package.json',
+      '--id',
+      id,
+      '--workers',
+      '3',
+    ];
+    await main(command);
+    expect(startDurable).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: 'graveyard-shift' }),
+      3,
+      id,
+    );
+    expect(investigate).toHaveBeenCalledExactlyOnceWith(dir, false);
+    expect(nightClerk).toHaveBeenCalledExactlyOnceWith(dir);
+    await mkdir(dir, { recursive: true });
+    vi.mocked(investigate).mockRejectedValueOnce(new Error('interrupted'));
+    await expect(main(command)).rejects.toThrow('interrupted');
+    expect(resumeDurable).toHaveBeenCalledExactlyOnceWith(
+      output,
+      'fixture',
+      id,
+      undefined,
+      config,
+    );
+    expect(nightClerk).toHaveBeenCalledTimes(2);
+  } finally {
+    await rm(output, { recursive: true, force: true });
+  }
 });
 
 it.each(['start', 'lifecycle'])(

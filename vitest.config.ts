@@ -4,7 +4,7 @@ export default defineConfig({
     include: ['packages/**/test/**/*.test.ts'],
     coverage: {
       reporter: ['text', 'lcov'],
-      include: ['packages/*/src/**/*.ts'],
+      include: ['packages/*/src/**/*.{ts,tsx}'],
     },
   },
 });

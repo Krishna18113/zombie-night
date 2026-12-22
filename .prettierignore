@@ -2,3 +2,4 @@ dist/
 coverage/
 runs/
 package-lock.json
+packages/hq/public/evidence/

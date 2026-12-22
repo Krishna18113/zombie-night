@@ -3,6 +3,7 @@ import {
   observedSchema,
   zones,
   type Cell,
+  type Config,
 } from '../../schemas/src/index.js';
 
 export const baseline: Cell = {
@@ -10,9 +11,9 @@ export const baseline: Cell = {
   timezone: 'UTC',
   locale: 'en-US',
 };
-export function matrix(): Cell[] {
-  return zones.flatMap((timezone) =>
-    locales.map((locale) => ({
+export function matrix(selection?: Config['matrix']): Cell[] {
+  return (selection?.zones ?? zones).flatMap((timezone) =>
+    (selection?.locales ?? locales).map((locale) => ({
       id: `${timezone.replace('/', '-')}_${locale}`,
       timezone,
       locale,

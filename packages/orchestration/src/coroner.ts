@@ -25,6 +25,7 @@ import { DockerExecutor } from '../../runner/src/docker.js';
 import { parseResult } from '../../runner/src/result.js';
 import { snapshotDigest } from './durable.js';
 import { lockRun, planSchema, State } from './state.js';
+import { livePortabilityFamilies } from './root-cause.js';
 import {
   analysisSchema,
   assertions,
@@ -133,7 +134,12 @@ export async function investigate(
   runDir: string,
   gemini: boolean,
   docker = new DockerExecutor(),
+  stop?: AbortSignal,
+  maxFindings?: number,
 ) {
+  stop?.throwIfAborted();
+  if (maxFindings !== undefined)
+    z.number().int().min(1).max(256).parse(maxFindings);
   const dir = await realpath(runDir);
   const snapshot = join(dir, 'snapshot');
   const report = reportSchema.parse(
@@ -203,7 +209,22 @@ export async function investigate(
             .regex(/^gemini-[a-z0-9.-]+$/)
             .parse(process.env.OMEGA_GOOGLE_MODEL || 'gemini-2.5-flash')
         : null;
-      const identity = hash({ version: 1, report, model });
+      // Opt-in capped discovery plans can use the Phase 6.1 oracle without
+      // changing the identity or workflow ordering of existing Coroner runs.
+      const portabilityFamilies =
+        maxFindings !== undefined && plan.config.provenance
+          ? await livePortabilityFamilies(dir, report.results)
+          : [];
+      const identity = hash({
+        version: 1,
+        report,
+        model,
+        maxFindings,
+        portabilityFamilies:
+          maxFindings === undefined ? undefined : portabilityFamilies,
+      });
+      for (const { variants } of portabilityFamilies)
+        for (const { fingerprint } of variants) clusters.delete(fingerprint);
       const previous = state.get('identity');
       if (previous && previous !== identity)
         throw new Error(
@@ -211,117 +232,126 @@ export async function investigate(
         );
       state.set('identity', identity);
       const ids: string[] = [];
-      const tools = [...clusters.values()].map(({ evidence, rows }) => {
-        const id = `finding-${hash([report.runId, evidence.fingerprint]).slice(0, 32)}`;
-        ids.push(id);
-        return tool({
-          name: id.replace('-', '_'),
-          description:
-            'Investigate one persisted failure cluster without modifying the target.',
-          inputSchema: {
-            type: 'object',
-            properties: { id: { type: 'string' } },
-            required: ['id'],
-          },
-          async execute() {
-            if (state.get(id)) return { id };
-            const representative =
-              rows.find(({ cell }) => cell.id !== 'baseline') ?? rows[0]!;
-            const failing = representative.cell;
-            const combinations = [
-              [failing.timezone, failing.locale],
-              [failing.timezone, baseline.cell.locale],
-              [baseline.cell.timezone, failing.locale],
-              [baseline.cell.timezone, baseline.cell.locale],
-            ] as const;
-            const attempts = [];
-            for (const [timezone, locale] of combinations) {
-              const key = `${id}-${timezone.replace('/', '-')}-${locale}`;
-              const saved = state.get(key);
-              if (saved) {
-                attempts.push(attemptSchema.parse(saved));
-                continue;
-              }
-              const container = `graveyard-${key}`;
-              if (state.get(`${key}:active`))
-                await docker.removeContainer(container);
-              const cell: Cell = { id: key, timezone, locale };
-              state.transaction(() => {
-                state.set(`${key}:active`, true);
-                state.event('reproduction_started', { finding: id, cell: key });
-              });
-              const result = parseResult(
-                cell,
-                await docker.run(
-                  plan.image,
-                  snapshot,
+      const grouped = [...clusters.values()];
+      const pending =
+        maxFindings === undefined ? [] : grouped.slice(maxFindings);
+      const tools = grouped
+        .slice(0, maxFindings ?? grouped.length)
+        .map(({ evidence, rows }) => {
+          const id = `finding-${hash([report.runId, evidence.fingerprint]).slice(0, 32)}`;
+          ids.push(id);
+          return tool({
+            name: id.replace('-', '_'),
+            description:
+              'Investigate one persisted failure cluster without modifying the target.',
+            inputSchema: {
+              type: 'object',
+              properties: { id: { type: 'string' } },
+              required: ['id'],
+            },
+            async execute() {
+              if (state.get(id)) return { id };
+              const representative =
+                rows.find(({ cell }) => cell.id !== 'baseline') ?? rows[0]!;
+              const failing = representative.cell;
+              const combinations = [
+                [failing.timezone, failing.locale],
+                [failing.timezone, baseline.cell.locale],
+                [baseline.cell.timezone, failing.locale],
+                [baseline.cell.timezone, baseline.cell.locale],
+              ] as const;
+              const attempts = [];
+              for (const [timezone, locale] of combinations) {
+                const key = `${id}-${timezone.replace('/', '-')}-${locale}`;
+                const saved = state.get(key);
+                if (saved) {
+                  attempts.push(attemptSchema.parse(saved));
+                  continue;
+                }
+                stop?.throwIfAborted();
+                const container = `graveyard-${key}`;
+                if (state.get(`${key}:active`))
+                  await docker.removeContainer(container);
+                const cell: Cell = { id: key, timezone, locale };
+                state.transaction(() => {
+                  state.set(`${key}:active`, true);
+                  state.event('reproduction_started', {
+                    finding: id,
+                    cell: key,
+                  });
+                });
+                const result = parseResult(
                   cell,
-                  plan.config,
-                  container,
+                  await docker.run(
+                    plan.image,
+                    snapshot,
+                    cell,
+                    plan.config,
+                    container,
+                  ),
+                );
+                const matches = assertions(result).some(
+                  ({ fingerprint }) => fingerprint === evidence.fingerprint,
+                );
+                const attempt = attemptSchema.parse({ cell, result, matches });
+                state.transaction(() => {
+                  state.set(key, attempt);
+                  state.set(`${key}:active`, false);
+                  state.event('reproduction_committed', {
+                    finding: id,
+                    cell: key,
+                    matches,
+                  });
+                });
+                attempts.push(attempt);
+              }
+              const first = attempts[0];
+              const reproduction = first?.matches
+                ? 'confirmed'
+                : first && passedTest(first.result, evidence)
+                  ? 'not_reproduced'
+                  : 'inconclusive';
+              const pattern = dependency(attempts, baseline, evidence);
+              const finding: Finding = {
+                id,
+                fingerprint: evidence.fingerprint,
+                affectedCellIds: rows.map(({ cell }) => cell.id),
+                evidence,
+                representative,
+                patterns: rows.flatMap(({ observed }) =>
+                  observed ? [observed] : [],
                 ),
-              );
-              const matches = assertions(result).some(
-                ({ fingerprint }) => fingerprint === evidence.fingerprint,
-              );
-              const attempt = attemptSchema.parse({ cell, result, matches });
+                reproduction,
+                dependency: pattern,
+                attempts,
+                repairCandidate:
+                  reproduction === 'confirmed' &&
+                  pattern !== 'inconclusive' &&
+                  Boolean(evidence.test || evidence.frames.length),
+                model: 'not_requested',
+                analysis: null,
+              };
+              if (model && finding.repairCandidate) {
+                finding.analysis = await infer(
+                  snapshot,
+                  finding,
+                  baseline,
+                  model,
+                );
+                finding.model = finding.analysis ? 'accepted' : 'rejected';
+              }
               state.transaction(() => {
-                state.set(key, attempt);
-                state.set(`${key}:active`, false);
-                state.event('reproduction_committed', {
+                state.set(id, findingSchema.parse(finding));
+                state.event('finding_committed', {
                   finding: id,
-                  cell: key,
-                  matches,
+                  reproduction,
+                  model: finding.model,
                 });
               });
-              attempts.push(attempt);
-            }
-            const first = attempts[0];
-            const reproduction = first?.matches
-              ? 'confirmed'
-              : first && passedTest(first.result, evidence)
-                ? 'not_reproduced'
-                : 'inconclusive';
-            const pattern = dependency(attempts, baseline, evidence);
-            const finding: Finding = {
-              id,
-              fingerprint: evidence.fingerprint,
-              affectedCellIds: rows.map(({ cell }) => cell.id),
-              evidence,
-              representative,
-              patterns: rows.flatMap(({ observed }) =>
-                observed ? [observed] : [],
-              ),
-              reproduction,
-              dependency: pattern,
-              attempts,
-              repairCandidate:
-                reproduction === 'confirmed' &&
-                pattern !== 'inconclusive' &&
-                Boolean(evidence.test || evidence.frames.length),
-              model: 'not_requested',
-              analysis: null,
-            };
-            if (model && finding.repairCandidate) {
-              finding.analysis = await infer(
-                snapshot,
-                finding,
-                baseline,
-                model,
-              );
-              finding.model = finding.analysis ? 'accepted' : 'rejected';
-            }
-            state.transaction(() => {
-              state.set(id, findingSchema.parse(finding));
-              state.event('finding_committed', {
-                finding: id,
-                reproduction,
-                model: finding.model,
-              });
-            });
-            return { id };
-          },
+              return { id };
+            },
+          });
         });
-      });
       const checkpoint = state.get('checkpoint') as
         AgentWorkflowCheckpoint | undefined;
       if (tools.length && !ids.every((id) => state.get(id))) {
@@ -336,6 +366,8 @@ export async function investigate(
         });
         const runner = new AgentWorkflowRunner({
           runtime: createOmega({ tools }).runtime,
+          maxSupersteps: tools.length + 2,
+          superstepBudget: 'per-invocation',
           durability: 'sync',
           onCheckpoint: (checkpoint) => state.checkpoint(checkpoint),
         });
@@ -364,6 +396,20 @@ export async function investigate(
         kind: report.kind,
         findings,
         diagnostics,
+        ...(portabilityFamilies.length ? { portabilityFamilies } : {}),
+        ...(pending.length
+          ? {
+              unfinished: pending.map(({ evidence, rows }) => ({
+                fingerprint: evidence.fingerprint,
+                affectedCellIds: rows.map(({ cell }) => cell.id),
+                reason: 'investigation_budget_exhausted',
+              })),
+            }
+          : {}),
+      });
+      state.transaction(() => {
+        state.set('unfinished', output.unfinished ?? []);
+        state.set('portabilityFamilies', portabilityFamilies);
       });
       await writeFile(
         join(path, 'findings.json.tmp'),

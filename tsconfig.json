@@ -10,5 +10,6 @@
     "outDir": "dist",
     "skipLibCheck": true
   },
-  "include": ["packages/**/*.ts"]
+  "include": ["packages/**/*.ts"],
+  "exclude": ["packages/hq"]
 }
