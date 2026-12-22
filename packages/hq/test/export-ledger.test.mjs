@@ -13,7 +13,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import {
   coroner,
+  exportExperiment,
   familiesFromCoroner,
+  generateArchive,
   matrix,
   phaseFamilies,
 } from '../scripts/export-archive.mjs';
@@ -323,6 +325,252 @@ it('replaces the private fixture assertion text and fails closed on unreviewed l
   const invalid = await coroner(run, root);
   expect(() => familiesFromCoroner(run, matrixCells, invalid, null)).toThrow(
     /^Unexpected fixture evidence$/,
+  );
+});
+
+it('projects a discovery only after its matrix, findings and partial Night Clerk receipts reconcile', async () => {
+  const original = {
+    id: '6960153e-c810-4df8-864c-d37c8fd0d96c',
+    kind: 'discovery',
+    label: 'Discovery',
+    stem: 'discovery',
+  };
+  const folder = join(root, 'runs', original.kind, original.id);
+  const morgue = join(folder, 'coroner');
+  const clerk = join(folder, 'night-clerk');
+  await Promise.all([
+    mkdir(morgue, { recursive: true }),
+    mkdir(clerk, { recursive: true }),
+  ]);
+  open(folder);
+  seed();
+  const provenance = {
+    repository: 'https://github.com/date-fns/date-fns.git',
+    revision: '313b902b9a72c64501074db9bc2b9897d2db5140',
+  };
+  value('plan', {
+    ...plan,
+    runId: original.id,
+    config: { ...plan.config, kind: original.kind, provenance },
+  });
+  event({ event: 'experiment_stopped' });
+  db.close();
+  open(morgue);
+  for (let i = 1; i <= 7; i++) {
+    const id = `finding-${i.toString().padStart(32, '0')}`;
+    const fingerprint = i.toString().padStart(64, '0');
+    value(id, {
+      id,
+      fingerprint,
+      affectedCellIds: [cells[1].id],
+      reproduction: 'confirmed',
+      dependency: 'locale',
+      representative: { cell: cells[1] },
+      evidence: {
+        suite: 'src/intlFormatDistance/test.ts > intlFormatDistance',
+        test: 'outputs `now`',
+        frames: ['src/intlFormatDistance/test.ts:18'],
+        error: 'AssertionError',
+        message: "expected 'jetzt' to be 'now' // Object.is equality",
+        files: [],
+        fingerprint,
+      },
+    });
+    event({ event: 'finding_committed', finding: id });
+  }
+  event({ event: 'checkpoint', phase: 'finished' });
+  db.close();
+  open(clerk);
+  const reportedAt = '2026-01-01T00:02:00.000Z';
+  const reportStart = {
+    event: 'checkpoint',
+    next: ['report'],
+    timestamp: '2026-01-01T00:01:00.000Z',
+  };
+  value('endedAt', reportedAt);
+  const output = join(root, 'packages', 'hq', 'public', 'evidence');
+  await mkdir(join(root, 'packages', 'hq'), { recursive: true });
+  const options = { root, runIds: [original.id] };
+  await expect(
+    generateArchive({ ...options, runIds: ['unapproved'] }),
+  ).rejects.toThrow('Experiment is not allowlisted');
+  await expect(generateArchive(options)).rejects.toThrow(
+    'portability observations do not match',
+  );
+  await expect(readdir(output)).rejects.toMatchObject({ code: 'ENOENT' });
+  event(reportStart);
+  await expect(exportExperiment(original, root)).rejects.toThrow(
+    'Night Clerk checkpoints are missing',
+  );
+  event({ event: 'checkpoint', phase: 'finished', timestamp: reportedAt });
+  const projected = await exportExperiment(original, root);
+  expect(projected).toMatchObject({
+    confirmedCoronerFindings: 7,
+    verification: null,
+    experiment: { ...provenance, repairs: [], updatedAt: reportedAt },
+  });
+  expect(projected.experiment.families.map(({ category }) => category)).toEqual(
+    Array(7).fill('Test portability issue'),
+  );
+  expect(projected.experiment.events.at(-1)).toMatchObject({
+    source: 'Night Clerk',
+    event: 'report_recorded',
+  });
+  expect(JSON.stringify(projected)).not.toContain('PRIVATE_');
+  await expect(generateArchive(options)).resolves.toMatch(
+    /^Exported 1 experiments, 4 files/,
+  );
+  const path = join(output, 'archive.json');
+  const json = await readFile(path, 'utf8');
+  expect(JSON.parse(json).experiments[0]).toMatchObject({
+    id: original.id,
+    updatedAt: reportedAt,
+  });
+  expect((await readdir(output)).sort()).toEqual([
+    'archive.json',
+    'date-fns-original.html',
+    'date-fns-original.json',
+    'date-fns-original.md',
+  ]);
+  await expect(
+    generateArchive({ ...options, checkOnly: true }),
+  ).resolves.toMatch(/^Checked 1 experiments, 4 files/);
+  await writeFile(path, `${json} `);
+  await expect(
+    generateArchive({ ...options, checkOnly: true }),
+  ).rejects.toThrow('Generated artifact is stale: archive.json');
+  expect(await readFile(path, 'utf8')).toBe(`${json} `);
+});
+
+it('fails closed on incomplete or contradictory fixture verification and unreviewed diff bytes', async () => {
+  const morgue = join(dir, 'coroner');
+  const repairId = 'repair-80b5e0e1882d86483186ef90f8ae2847';
+  const repair = join(dir, repairId);
+  const warden = join(repair, 'warden');
+  await mkdir(morgue);
+  await mkdir(warden, { recursive: true });
+  open();
+  seed();
+  db.close();
+  open(morgue);
+  const findingId = `finding-${'c'.repeat(32)}`;
+  const fingerprint = 'e'.repeat(64);
+  value(findingId, {
+    id: findingId,
+    fingerprint,
+    affectedCellIds: [cells[1].id],
+    reproduction: 'confirmed',
+    dependency: 'timezone',
+    representative: { cell: cells[1] },
+    evidence: {
+      suite: 'invariant.test.cjs',
+      test: 'business day uses UTC',
+      frames: ['invariant.test.cjs:5'],
+      error: 'AssertionError',
+      message: 'PRIVATE_ASSERTION',
+      files: [],
+      fingerprint,
+    },
+  });
+  event({ event: 'finding_committed', finding: findingId });
+  db.close();
+  open(repair);
+  db.close();
+  open(warden);
+  const patchHash =
+    '42f507d42d72023ca8054d7a19850efb7a68584ab9863a4eda81e2747e654753';
+  const regressionLocations = [
+    'graveyard-regression-business-day-utc.test.cjs',
+  ];
+  const changedFiles = ['business-date.cjs', ...regressionLocations];
+  const affectedCellIds = [cells[1].id];
+  const handoff = {
+    repairId,
+    findingId,
+    kind: 'fixture',
+    originalRevision: 'a'.repeat(40),
+    attemptId: 'attempt-1',
+    changedFiles,
+    regressionLocations,
+    patchHash,
+    affectedCellIds,
+    status: 'PENDING_VERIFICATION',
+    verificationRequirements: [],
+    receipts: [],
+    before: null,
+    after: null,
+  };
+  const probe = {
+    cell: cells[1],
+    observed: null,
+    reason: 'PRIVATE_REASON',
+    durationMs: 2,
+    stdout: 'PRIVATE_LOG',
+    stderr: '',
+    outputTruncated: false,
+  };
+  const verdict = {
+    repairId,
+    findingId,
+    kind: 'fixture',
+    revision: patchHash,
+    status: 'NEEDS_REVIEW',
+    reason: 'No completed Sonar gate tied to this patch',
+    analysis: null,
+    changedFiles,
+    before: { ...probe, status: 'assertion_failure', exitCode: 1 },
+    after: { ...probe, status: 'passed', exitCode: 0 },
+    matrix: {
+      fixed: affectedCellIds,
+      stillPassing: ['baseline'],
+      introduced: [],
+      unresolved: [],
+      unrelated: [],
+      infrastructure: [],
+    },
+  };
+  const saveVerdict = (record) =>
+    writeFile(join(warden, 'verification.json'), JSON.stringify(record));
+  const project = () => exportExperiment(run, root);
+  await writeFile(join(repair, 'handoff.json'), JSON.stringify(handoff));
+  await expect(project()).rejects.toMatchObject({ code: 'ENOENT' });
+  await saveVerdict(verdict);
+  value('verdict', { ...verdict, reason: 'Not the published verdict' });
+  await expect(project()).rejects.toThrow(
+    /^Fixture test or verification evidence does not reconcile$/,
+  );
+  value('verdict', verdict);
+  await expect(project()).rejects.toThrow(
+    /^Fixture test or verification evidence does not reconcile$/,
+  );
+  event({ event: verdict.status });
+  const mutations = [
+    { matrix: { ...verdict.matrix, stillPassing: [] } },
+    { matrix: { ...verdict.matrix, introduced: affectedCellIds } },
+    { after: { ...verdict.after, status: 'assertion_failure' } },
+  ];
+  for (const mutation of mutations) {
+    const mutated = { ...verdict, ...mutation };
+    await saveVerdict(mutated);
+    value('verdict', mutated);
+    await expect(project()).rejects.toThrow(
+      /^Fixture test or verification evidence does not reconcile$/,
+    );
+  }
+  const wrongGate = {
+    ...verdict,
+    reason: 'An unreviewed reason claims a gate passed',
+  };
+  await saveVerdict(wrongGate);
+  value('verdict', wrongGate);
+  await expect(project()).rejects.toThrow(
+    /^Unexpected fixture Sonar gate evidence$/,
+  );
+  await saveVerdict(verdict);
+  value('verdict', verdict);
+  await writeFile(join(repair, 'repair.diff'), 'PRIVATE_UNREVIEWED_DIFF');
+  await expect(project()).rejects.toThrow(
+    /^Fixture diff does not match the tested patch$/,
   );
 });
 

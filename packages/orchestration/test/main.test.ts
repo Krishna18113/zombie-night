@@ -269,6 +269,52 @@ it('connects a workspace config to discovery, retries one rejected candidate, an
   expect(process.exitCode).toBe(0);
 });
 
+it.each([
+  [['passed'], 0],
+  [['failed'], 1],
+  [['failed', 'timeout'], 2],
+  [['infrastructure_error'], 2],
+] as const)(
+  'summarizes resumed results %j with exit code %i',
+  async (statuses, code) => {
+    const id = '71824188-87df-4ccf-8c10-910de52ff8a9';
+    vi.mocked(resumeDurable).mockResolvedValue({
+      dir: 'mock-run',
+      report: { runId: id, results: statuses.map((status) => ({ status })) },
+    } as Awaited<ReturnType<typeof resumeDurable>>);
+    await main(['resume', '--output', 'runs', '--kind', 'fixture', '--id', id]);
+    expect(resumeDurable).toHaveBeenCalledExactlyOnceWith(
+      'runs',
+      'fixture',
+      id,
+    );
+    expect(console.log).toHaveBeenCalledExactlyOnceWith(
+      JSON.stringify({ dir: 'mock-run', runId: id, results: statuses.length }),
+    );
+    expect(process.exitCode).toBe(code);
+  },
+);
+
+it('summarizes Coroner findings without printing their evidence', async () => {
+  vi.mocked(investigate).mockResolvedValue({
+    runId: 'example',
+    kind: 'fixture',
+    findings: [{ repairCandidate: true }, { repairCandidate: false }],
+  } as Awaited<ReturnType<typeof investigate>>);
+  await main(['coroner', '--run-dir', 'mock-run', '--gemini']);
+  expect(investigate).toHaveBeenCalledExactlyOnceWith('mock-run', true);
+  expect(console.log).toHaveBeenCalledExactlyOnceWith(
+    JSON.stringify({
+      runId: 'example',
+      kind: 'fixture',
+      findings: 2,
+      repairCandidates: 1,
+    }),
+  );
+  await expect(main(['coroner'])).rejects.toThrow('Usage: durable coroner');
+  expect(investigate).toHaveBeenCalledTimes(1);
+});
+
 it('does not retry indeterminate verification or generate an unbounded replacement', async () => {
   vi.mocked(investigate).mockResolvedValue({
     findings: [{ id: 'finding', repairCandidate: true }],
