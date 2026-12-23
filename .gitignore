@@ -1,7 +1,11 @@
 node_modules/
 dist/
 coverage/
-runs/
+/runs/*
+!/runs/submission-evidence/
+/runs/submission-evidence/*
+!/runs/submission-evidence/README.md
+!/runs/submission-evidence/overnight-run.log
 .env
 .env.*
 !.env.example

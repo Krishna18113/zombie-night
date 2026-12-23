@@ -1,0 +1,56 @@
+# GRAVEYARD SHIFT / sanitized overnight execution log
+# Experiment 4702f3a7-ec55-4479-bd54-c18f112f893b; date-fns 4.1.0; read-only Docker discovery
+# Original timestamps; SQLite rows shown in source sequence within each phase.
+2026-12-22T18:42:47.9631936+00:00 [launcher] start execution_revision=020593f2d5b60e4de04197fd7e1ef74d0a93f096 config_sha256=273BE9377A114C055B9DF9DAAE6EAFC1DCA1FEE04FE8DFB54DE8F42B186A7AAA workers=1 investigation_limit=16 repair_scope=none
+2026-12-22T18:43:11.507Z [report] matrix_started_at
+2026-12-22T18:43:11.520Z [matrix] seq=1 experiment_created
+2026-12-22T18:43:11.541Z [matrix] seq=2 experiment_started
+2026-12-22T18:43:11.622Z [matrix] seq=3 checkpoint
+2026-12-22T18:45:02.968Z [matrix] seq=5 worker_committed
+2026-12-22T19:00:17.367Z [matrix] seq=98 worker_committed
+2026-12-22T19:15:22.487Z [matrix] seq=191 worker_committed
+2026-12-22T19:30:39.468Z [matrix] seq=284 worker_committed
+2026-12-22T19:46:07.880Z [matrix] seq=377 worker_committed
+2026-12-22T20:01:30.688Z [matrix] seq=464 worker_committed
+2026-12-22T20:17:01.060Z [matrix] seq=551 worker_committed
+2026-12-22T20:32:20.413Z [matrix] seq=638 worker_committed
+2026-12-22T20:47:30.173Z [matrix] seq=722 worker_committed
+2026-12-22T21:02:40.602Z [matrix] seq=803 worker_committed
+2026-12-22T21:17:58.014Z [matrix] seq=890 worker_committed
+2026-12-22T21:33:20.088Z [matrix] seq=983 worker_committed
+2026-12-22T21:48:23.310Z [matrix] seq=1067 worker_committed
+2026-12-22T22:03:36.663Z [matrix] seq=1157 worker_committed
+2026-12-22T22:19:04.686Z [matrix] seq=1250 worker_committed
+2026-12-22T22:34:15.031Z [matrix] seq=1343 worker_committed
+2026-12-22T22:49:25.116Z [matrix] seq=1436 worker_committed
+2026-12-22T23:04:36.465Z [matrix] seq=1529 worker_committed
+2026-12-22T23:19:51.398Z [matrix] seq=1622 worker_committed
+2026-12-22T23:35:03.855Z [matrix] seq=1715 worker_committed
+2026-12-22T23:50:17.768Z [matrix] seq=1808 worker_committed
+2026-12-23T00:05:38.410Z [matrix] seq=1898 worker_committed
+2026-12-23T00:20:53.026Z [matrix] seq=1991 worker_committed
+2026-12-23T00:35:57.745Z [matrix] seq=2087 worker_committed
+2026-12-23T00:51:14.244Z [matrix] seq=2180 worker_committed
+2026-12-23T01:06:42.199Z [matrix] seq=2270 worker_committed
+2026-12-23T01:22:11.076Z [matrix] seq=2351 worker_committed
+2026-12-23T01:37:18.834Z [matrix] seq=2429 worker_committed
+2026-12-23T01:52:45.248Z [matrix] seq=2519 worker_committed
+2026-12-23T01:53:43.935Z [matrix] seq=2525 worker_committed
+2026-12-23T01:53:44.107Z [matrix] seq=2528 checkpoint
+2026-12-23T01:53:45.764Z [report] matrix_finished_at
+2026-12-23T01:53:45.766Z [matrix] seq=2529 experiment_finished
+2026-12-23T01:54:00.649Z [coroner] seq=1 checkpoint
+2026-12-23T01:54:57.953Z [coroner] seq=6 finding_committed
+2026-12-23T02:11:04.012Z [coroner] seq=95 reproduction_committed
+2026-12-23T02:11:04.025Z [coroner] seq=96 finding_committed
+2026-12-23T02:11:04.045Z [coroner] seq=99 checkpoint
+2026-12-23T02:11:06.424Z [launcher] report pointer recorded (private path omitted)
+2026-12-23T02:11:09.462Z [night-clerk] seq=1 checkpoint
+2026-12-23T02:11:09.551Z [night-clerk] seq=2 checkpoint
+2026-12-23T02:11:09.554Z [night-clerk] seq=3 checkpoint
+2026-12-23T02:11:09.556Z [night-clerk] seq=4 checkpoint
+2026-12-23T02:11:09.8153585+00:00 [launcher] exit code=0
+[derived] matrix_elapsed_ms=25834257 matrix_ledger_rows=2529 largest_adjacent_receipt_gap_ms=111329
+[derived] matrix_attempts=841 first_attempts_committed=841 stops=0 restarts=0 interruptions=0 retries=0 recoveries=0 (recorded)
+[derived] completed=841 passed=36 failed=805 coroner_reproductions_committed=32 coroner_findings_confirmed=16 uninvestigated_fingerprints=1741
+[derived] launcher warning present: OMEGA_WORKFLOW_TOOL_JOURNAL_ABSENT (untimestamped; no resume recorded)
