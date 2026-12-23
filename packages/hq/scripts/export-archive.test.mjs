@@ -7,7 +7,7 @@ import { archiveSchema } from '../src/archive.ts';
 const directory = new URL('../public/evidence/', import.meta.url);
 const raw = await readFile(new URL('archive.json', directory), 'utf8');
 const { experiments } = archiveSchema.parse(JSON.parse(raw));
-const [original, overnight, fixture] = experiments;
+const [original, overnight, fixture, latest] = experiments;
 
 function matrixCounts(run) {
   const passed = run.cells.filter(({ status }) => status === 'passed').length;
@@ -29,11 +29,13 @@ test('reconciles source matrix and Coroner counts without losing variants', () =
     [21, 21, 11, 10],
     [1051, 1051, 36, 1015],
     [21, 21, 17, 4],
+    [841, 841, 36, 805],
   ]);
   assert.deepEqual(experiments.map(findingCounts), [
     [154, 154, 154],
     [2111, 2111, 172],
     [1, 1, 1],
+    [16, 16, 16],
   ]);
   assert.equal(
     original.families.filter(
@@ -59,7 +61,7 @@ test('reconciles source matrix and Coroner counts without losing variants', () =
 });
 
 test('preserves every family, variant and representative cell relationship', () => {
-  for (const { cells, families, analysis } of experiments) {
+  for (const { cells, families, analysis, execution } of experiments) {
     const all = new Map(cells.map((cell) => [cell.id, cell]));
     const covered = new Set();
     for (const { affectedCellIds, variants, representatives } of families) {
@@ -74,12 +76,35 @@ test('preserves every family, variant and representative cell relationship', () 
       }
       for (const { cellId } of representatives) assert.ok(all.has(cellId));
     }
-    assert.equal(
-      covered.size,
-      cells.filter(({ status }) => status !== 'passed').length,
+    const accounted = cells.filter(
+      (cell) =>
+        covered.has(cell.id) ||
+        (execution && cell.uninvestigatedFingerprints > 0),
+    );
+    assert.deepEqual(
+      accounted,
+      cells.filter(({ status }) => status !== 'passed'),
     );
     assert.equal(analysis.inspectedCells, cells.length);
   }
+});
+
+test('final shift keeps successful process completion separate from failed cells and uninvestigated fingerprints', () => {
+  assert.equal(latest.execution.exitCode, 0);
+  assert.equal(latest.execution.repairScope, 'none');
+  assert.equal(latest.analysis.confirmedFindings, 16);
+  assert.equal(latest.analysis.uninvestigatedFingerprints, 1741);
+  assert.equal(latest.analysis.assertionFingerprints, 1757);
+  assert.equal(latest.repairs.length, 0);
+  assert.ok(
+    latest.families.every(
+      (family) =>
+        family.category === 'Test portability issue' &&
+        family.reproduction === 'confirmed',
+    ),
+  );
+  assert.equal(latest.events[0].event, 'shift_launched');
+  assert.equal(latest.events.at(-1).event, 'shift_completed');
 });
 
 test('timeline keeps external restarts separate from checkpoint receipts', () => {

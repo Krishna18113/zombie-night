@@ -23,6 +23,7 @@ export const cellSchema = z.object({
   status: cellStatus,
   durationMs: z.number().nonnegative().nullable(),
   reason: z.string().nullable(),
+  uninvestigatedFingerprints: z.number().int().nonnegative().optional(),
 });
 export const familySchema = z.object({
   id: z.string(),
@@ -44,6 +45,7 @@ export const familySchema = z.object({
       coronerDependency: z.string().nullable(),
     }),
   ),
+  reproduction: z.literal('confirmed').optional(),
   representatives: z.array(
     z.object({ role: z.string(), cellId: z.string(), evidence: z.string() }),
   ),
@@ -73,6 +75,17 @@ const repairSchema = z.object({
   after: testOutcome.nullable(),
   sonar: z.object({ gate: z.string(), revision: z.string() }).nullable(),
 });
+export const executionSchema = z.object({
+  revision: z.string().regex(/^[a-f0-9]{40}$/),
+  targetVersion: z.string().regex(/^\d+\.\d+\.\d+$/),
+  startedAt: date,
+  finishedAt: date,
+  exitCode: z.literal(0),
+  workers: z.number().int().positive(),
+  investigationLimit: z.number().int().positive(),
+  repairScope: z.literal('none'),
+  mode: z.literal('docker'),
+});
 export const experimentSchema = z.object({
   id: z.uuid(),
   label: z.string(),
@@ -83,6 +96,15 @@ export const experimentSchema = z.object({
   matrixFinishedAt: date.nullable(),
   updatedAt: date.nullable(),
   planned: z.number().int().nonnegative().nullable(),
+  execution: executionSchema.optional(),
+  matrixLedgerEvents: z.number().int().nonnegative().optional(),
+  repairMatrix: z
+    .object({
+      fixed: z.number().int().nonnegative(),
+      stillPassing: z.number().int().nonnegative(),
+      introduced: z.number().int().nonnegative(),
+    })
+    .optional(),
   cells: z.array(cellSchema),
   analysis: z
     .object({
@@ -90,6 +112,8 @@ export const experimentSchema = z.object({
       assertionFingerprints: z.number().int().nonnegative(),
       committedCoronerFindings: z.number().int().nonnegative(),
       stopReason: z.string(),
+      confirmedFindings: z.number().int().nonnegative().optional(),
+      uninvestigatedFingerprints: z.number().int().nonnegative().optional(),
     })
     .nullable(),
   families: z.array(familySchema),
@@ -131,6 +155,21 @@ export const archiveSchema = z
         duplicate('families', 'Duplicate family ID');
     });
   });
+export function defaultExperiment(archive: Archive): Experiment {
+  return archive.experiments.reduce((best, candidate) => {
+    if (!candidate.execution) {
+      return !best.execution && candidate.cells.length > best.cells.length
+        ? candidate
+        : best;
+    }
+    return !best.execution ||
+      Date.parse(candidate.execution.finishedAt) >
+        Date.parse(best.execution.finishedAt)
+      ? candidate
+      : best;
+  });
+}
+
 export type Archive = z.infer<typeof archiveSchema>;
 export type Experiment = z.infer<typeof experimentSchema>;
 export type Cell = z.infer<typeof cellSchema>;

@@ -1,0 +1,51 @@
+{
+  "id": "4702f3a7-ec55-4479-bd54-c18f112f893b",
+  "label": "date-fns 4.1.0 · Final overnight shift",
+  "kind": "discovery",
+  "repository": "https://github.com/date-fns/date-fns.git",
+  "revision": "313b902b9a72c64501074db9bc2b9897d2db5140",
+  "startedAt": "2026-12-22T18:43:11.507Z",
+  "matrixFinishedAt": "2026-12-23T01:53:45.764Z",
+  "updatedAt": "2026-12-23T02:11:09.8153585Z",
+  "execution": {
+    "revision": "020593f2d5b60e4de04197fd7e1ef74d0a93f096",
+    "targetVersion": "4.1.0",
+    "startedAt": "2026-12-22T18:42:47.9631936Z",
+    "finishedAt": "2026-12-23T02:11:09.8153585Z",
+    "exitCode": 0,
+    "workers": 1,
+    "investigationLimit": 16,
+    "repairScope": "none",
+    "mode": "docker"
+  },
+  "matrix": {
+    "planned": 841,
+    "completed": 841,
+    "passed": 36,
+    "failed": 805
+  },
+  "analysis": {
+    "inspectedCells": 841,
+    "assertionFingerprints": 1757,
+    "committedCoronerFindings": 16,
+    "stopReason": "investigation_budget_exhausted",
+    "confirmedFindings": 16,
+    "uninvestigatedFingerprints": 1741,
+    "confirmedCoronerFindings": 16,
+    "fingerprintsWithoutCommittedFinding": 1741
+  },
+  "families": {
+    "Verified application defect": 0,
+    "Test portability issue": 16,
+    "Expected environmental behavior": 0,
+    "Infrastructure failure": 0,
+    "Unresolved finding": 0
+  },
+  "repairs": [],
+  "notes": [
+    "The latest shift was read-only. No repairs were authorized or attempted.",
+    "Confirmed findings reproduce Arabic output against fixed English assertions. They are test portability findings, not verified date-fns defects. Other fingerprints exhausted the investigation budget.",
+    "The ledger records a single matrix invocation with no recorded recovery; it does not independently prove process continuity or absence of operator intervention."
+  ],
+  "fullEvidence": "archive.json"
+}

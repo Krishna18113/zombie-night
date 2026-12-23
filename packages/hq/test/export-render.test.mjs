@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
 import {
   projectEvents,
+  projectFinalExecution,
+  reconcileFinalReport,
   snapshots,
   validateLinks,
 } from '../scripts/export-archive.mjs';
@@ -14,6 +17,170 @@ const event = (seq, name, facts = {}) => ({
   event: name,
   timestamp: new Date(Date.UTC(2026, 0, 1) + seq * 1000).toISOString(),
   ...facts,
+});
+
+it('accepts only complete and digest-bound launcher evidence', () => {
+  const { id, execution } = experiments.at(-1);
+  const config = Buffer.from(JSON.stringify({ target: 'date-fns-4.1.0' }));
+  const header = JSON.stringify({
+    experiment: id,
+    repositoryRevision: execution.revision,
+    configSha256: createHash('sha256')
+      .update(config)
+      .digest('hex')
+      .toUpperCase(),
+    workers: execution.workers,
+    investigationLimit: execution.investigationLimit,
+    repairScope: execution.repairScope,
+    startedUtc: execution.startedAt.replace('Z', '+00:00'),
+    private: 'not published',
+  });
+  const trailer = JSON.stringify({
+    experiment: id,
+    shiftExit: 0,
+    endedUtc: execution.finishedAt,
+  });
+  const log = `\uFEFF${header}\r\nignored warning\r\n${trailer}\r\n`;
+  expect(projectFinalExecution(log, config)).toEqual(execution);
+  expect(() => projectFinalExecution(header, config)).toThrow(
+    'launcher finish',
+  );
+  expect(() => projectFinalExecution(log, Buffer.from('{}'))).toThrow(
+    'digest mismatch',
+  );
+  expect(() => projectFinalExecution(`${header}\n{`, config)).toThrow(
+    'Invalid JSON',
+  );
+  expect(() =>
+    projectFinalExecution(
+      log.replace('"shiftExit":0', '"shiftExit":1'),
+      config,
+    ),
+  ).toThrow('launcher finish');
+  expect(() => reconcileFinalReport(undefined, {}, {}, [], execution)).toThrow(
+    'final Night Clerk report',
+  );
+});
+
+it('reconciles the final report with persisted cell and reproduction evidence', () => {
+  const latest = experiments.at(-1);
+  const family = latest.families[0];
+  const cell = latest.cells.find(({ id }) => id === 'UTC_ar-EG');
+  const baseline = latest.cells.find(({ id }) => id === 'baseline');
+  const { fingerprint, message } = family.variants[0];
+  const evidence = {
+    suite: family.suite,
+    test: family.test,
+    frames: [],
+    files: ['src/intlFormatDistance/test.ts'],
+    error: 'AssertionError',
+    message,
+    fingerprint,
+  };
+  const finding = {
+    id: family.id,
+    dependency: 'locale',
+    reproduction: 'confirmed',
+    evidence,
+    affectedCellIds: [cell.id],
+  };
+  const primary = {
+    plan: { startedAt: latest.startedAt, cells: [baseline, cell] },
+    cells: [baseline, cell],
+    finishedAt: latest.matrixFinishedAt,
+  };
+  const investigated = { findings: [{ ...finding, fingerprint }] };
+  const execution = { ...latest.execution, investigationLimit: 1 };
+  const unfinished = {
+    fingerprint: 'b'.repeat(64),
+    affectedCellIds: [cell.id],
+    reason: 'investigation_budget_exhausted',
+  };
+  const report = {
+    runId: latest.id,
+    executionMode: 'docker',
+    target: {
+      packageName: 'date-fns',
+      revision: latest.revision,
+      privatePath: 'C:/example/private',
+    },
+    startedAt: latest.startedAt,
+    matrixFinishedAt: latest.matrixFinishedAt,
+    matrixElapsedMs:
+      Date.parse(latest.matrixFinishedAt) - Date.parse(latest.startedAt),
+    environments: {
+      planned: 2,
+      attempted: 2,
+      completed: 2,
+      passed: 1,
+      failed: 1,
+      cells: [baseline, cell].map((value) => ({
+        ...value,
+        attempts: 1,
+        result: value,
+      })),
+    },
+    confirmedFindings: 1,
+    findings: [
+      {
+        ...finding,
+        attempts: [
+          { cell, matches: true, status: 'assertion_failure' },
+          { cell: baseline, matches: false, status: 'passed' },
+          { matches: true },
+          { matches: false },
+        ],
+      },
+    ],
+    unfinishedInvestigations: [unfinished],
+    repairs: [],
+  };
+  const reconcile = (raw) =>
+    reconcileFinalReport(raw, primary, investigated, [family], execution);
+  const projected = reconcile(report);
+  expect(projected.analysis).toMatchObject({
+    assertionFingerprints: 2,
+    confirmedFindings: 1,
+    uninvestigatedFingerprints: 1,
+  });
+  expect(projected.families[0]).toMatchObject({
+    category: 'Test portability issue',
+    reproduction: 'confirmed',
+  });
+  expect(projected.cells[1].uninvestigatedFingerprints).toBe(1);
+  expect(JSON.stringify(projected)).not.toContain('C:/example/private');
+  expect(() => reconcile({ ...report, matrixElapsedMs: 1 })).toThrow(
+    'timestamps disagree',
+  );
+  expect(() =>
+    reconcile({
+      ...report,
+      environments: { ...report.environments, failed: 0 },
+    }),
+  ).toThrow('matrix does not match');
+  expect(() => reconcile({ ...report, findings: [] })).toThrow(
+    'findings do not match',
+  );
+  expect(() =>
+    reconcile({
+      ...report,
+      findings: [{ ...report.findings[0], affectedCellIds: ['baseline'] }],
+    }),
+  ).toThrow('reproduction evidence disagrees');
+  expect(() =>
+    reconcile({
+      ...report,
+      unfinishedInvestigations: [unfinished, unfinished],
+    }),
+  ).toThrow('Duplicate unfinished');
+  expect(() =>
+    reconcile({
+      ...report,
+      unfinishedInvestigations: [
+        { ...unfinished, affectedCellIds: ['baseline'] },
+      ],
+    }),
+  ).toThrow('lacks a failing cell');
 });
 
 it('separates external recovery, durable checkpoints, and report receipts', () => {
@@ -139,7 +306,7 @@ it.each(experiments.map((experiment) => [experiment.label, experiment]))(
 );
 
 it('escapes untrusted labels and rejects invalid family references', () => {
-  const experiment = experiments.at(-1);
+  const experiment = experiments.find(({ kind }) => kind === 'fixture');
   const [, html] = snapshots({
     experiment: { ...experiment, label: '<script>"&</script>', repairs: [] },
     confirmedCoronerFindings: 1,

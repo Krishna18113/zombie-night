@@ -9,7 +9,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { ExperimentLink as Link } from './experiment-link.js';
 import { classifications, type Experiment } from './archive.js';
 import {
   chronologicalEvents,
@@ -271,6 +271,40 @@ export function Workshop({ experiment }: ViewProps) {
         Inspect the retained candidate patch and Warden’s independent checks.
         This archive cannot apply or publish a repair.
       </ViewHeading>
+      {experiment.kind === 'fixture' && experiment.repairMatrix && (
+        <section className="panel aftercare-panel">
+          <h2>What this repair demonstration shows</h2>
+          <p>
+            The controlled fixture tests a Tirion-generated candidate patch
+            across {count(experiment.cells.length)} environment cells. Warden
+            independently reran the regression and matrix.
+          </p>
+          <dl className="aftercare-facts">
+            <Fact label="Previously failing cells passed">
+              {count(experiment.repairMatrix.fixed)}
+            </Fact>
+            <Fact label="Previously passing cells still passed">
+              {count(experiment.repairMatrix.stillPassing)}
+            </Fact>
+            <Fact label="New failures">
+              {count(experiment.repairMatrix.introduced)}
+            </Fact>
+          </dl>
+          {experiment.repairs.some(
+            ({ status, sonar, before, after }) =>
+              status === 'NEEDS_REVIEW' &&
+              !sonar &&
+              before?.status === 'assertion_failure' &&
+              after?.status === 'passed',
+          ) && (
+            <p>
+              Independent behavioral verification succeeded. Final acceptance
+              remains <strong>NEEDS_REVIEW</strong> because no revision-bound
+              SonarQube gate was recorded.
+            </p>
+          )}
+        </section>
+      )}
       {experiment.repairs.length ? (
         experiment.repairs.map((repair, index) => (
           <RepairCard key={repair.id} repair={repair} index={index} />
@@ -279,7 +313,9 @@ export function Workshop({ experiment }: ViewProps) {
         <section className="panel empty">
           <h2>No repair candidate recorded</h2>
           <p className="muted">
-            The selected archive contains no projected patch or Warden verdict.
+            {experiment.execution?.repairScope === 'none'
+              ? 'Read-only shift: no repairs were authorized. Select the controlled fixture to inspect the Tirion patch and Warden evidence.'
+              : 'The selected archive contains no projected patch or Warden verdict.'}
           </p>
           <Link to="/morgue" className="aftercare-link">
             Inspect findings <ArrowRight size={15} aria-hidden="true" />
@@ -386,11 +422,15 @@ function TimingEvidence({ experiment }: ViewProps) {
         </p>
       </div>
       <div>
-        <span className="eyebrow">Longest verified interval</span>
+        <span className="eyebrow">
+          {experiment.execution
+            ? 'Matrix ledger start-to-finish span'
+            : 'Longest verified interval'}
+        </span>
         <strong>{formatDuration(longest)}</strong>
         <p className="muted">
-          Continuous matrix time supported by the ledger. No six-hour unattended
-          qualification is claimed.
+          The ledger records invocation boundaries, not independent process or
+          operator telemetry. No six-hour unattended qualification is claimed.
         </p>
       </div>
     </div>
@@ -823,6 +863,44 @@ const percent = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 1,
 });
 
+export function ExecutionProvenance({ experiment }: ViewProps) {
+  const execution = experiment.execution;
+  if (!execution) return null;
+  return (
+    <section className="panel aftercare-panel">
+      <SectionHeading code="Archive evidence" title="Execution provenance" />
+      <dl className="aftercare-identifiers">
+        <Fact label="Experiment ID">
+          <code>{experiment.id}</code>
+        </Fact>
+        <Fact label="Target version">{execution.targetVersion}</Fact>
+        <Fact label="Upstream revision">
+          <code>{experiment.revision}</code>
+        </Fact>
+        <Fact label="Runner execution revision">
+          <code>{execution.revision}</code>
+        </Fact>
+        <Fact label="Dashboard build commit">
+          <code>{import.meta.env.VITE_APP_REVISION || 'Not recorded'}</code>
+        </Fact>
+        <Fact label="Launcher start / finish (UTC)">
+          <Timestamp value={execution.startedAt} /> /{' '}
+          <Timestamp value={execution.finishedAt} />
+        </Fact>
+        <Fact label="Execution mode">
+          Docker · {execution.workers} worker(s)
+        </Fact>
+        <Fact label="Investigation / repair policy">
+          {execution.investigationLimit} findings · read-only
+        </Fact>
+        <Fact label="Process result">
+          Completed successfully · exit {execution.exitCode}
+        </Fact>
+      </dl>
+    </section>
+  );
+}
+
 export function MorningReport({ experiment }: ViewProps) {
   const recorded = experiment.cells.filter((cell) => cell.status !== 'unknown');
   const observedZones = new Set(recorded.map((cell) => cell.timezone)).size;
@@ -909,7 +987,14 @@ export function MorningReport({ experiment }: ViewProps) {
               <Fact label="Committed Coroner findings">
                 {count(analysis.committedCoronerFindings)}
               </Fact>
-              <Fact label="Analysis stop reason">{analysis.stopReason}</Fact>
+              <Fact label="Analysis stop reason">
+                {humanize(analysis.stopReason)}
+              </Fact>
+              {analysis.uninvestigatedFingerprints !== undefined && (
+                <Fact label="Uninvestigated fingerprints">
+                  {count(analysis.uninvestigatedFingerprints)}
+                </Fact>
+              )}
             </dl>
           ) : (
             <p className="muted">No archive analysis summary was projected.</p>
@@ -920,6 +1005,7 @@ export function MorningReport({ experiment }: ViewProps) {
         </section>
         <Classifications experiment={experiment} />
       </div>
+      {experiment.execution && <ExecutionProvenance experiment={experiment} />}
       <RecoverySummary experiment={experiment} />
       <ReportSnapshots experiment={experiment} />
     </div>

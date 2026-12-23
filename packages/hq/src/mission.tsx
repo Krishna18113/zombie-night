@@ -13,9 +13,10 @@ import {
   ShieldCheck,
   Wrench,
 } from 'lucide-react';
-import { Link } from 'react-router';
+import { ExperimentLink as Link } from './experiment-link.js';
 import { useState } from 'react';
-import type { Experiment } from './archive.js';
+import type { Archive, Experiment } from './archive.js';
+import { ExecutionProvenance } from './aftercare.js';
 import {
   elapsedMatrixTime,
   formatDuration,
@@ -188,12 +189,44 @@ function MatrixSignal({ experiment }: { experiment: Experiment }) {
   );
 }
 
-export function Mission({ experiment }: { experiment: Experiment }) {
+export function Mission({
+  experiment,
+  archive,
+}: {
+  experiment: Experiment;
+  archive?: Archive;
+}) {
   const cells = experiment.cells.filter(({ status }) => status !== 'unknown');
   const passed = cells.filter(({ status }) => status === 'passed').length;
   const failed = cells.length - passed;
   const elapsed = elapsedMatrixTime(experiment);
+  const { execution } = experiment;
+  const launcherElapsed = execution
+    ? elapsedMatrixTime({
+        startedAt: execution.startedAt,
+        matrixFinishedAt: execution.finishedAt,
+      })
+    : null;
   const continuous = longestVerifiedInterval(experiment.events);
+  const interruptions = experiment.events.filter(({ event }) =>
+    [
+      'experiment_stopped',
+      'experiment_restarting',
+      'worker_interrupted',
+      'worker_recovered',
+      'investigation_restarted',
+    ].includes(event),
+  );
+  const thresholdDuration = launcherElapsed ?? elapsed;
+  const threshold =
+    thresholdDuration === null
+      ? 'Not recorded'
+      : thresholdDuration >= 6 * 60 * 60 * 1000
+        ? 'Met'
+        : 'Not met';
+  const launcherText = formatDuration(
+    launcherElapsed === null ? null : Math.round(launcherElapsed / 1000) * 1000,
+  );
   const verified = experiment.families.filter(
     (family) => family.category === 'Verified application defect',
   ).length;
@@ -212,6 +245,23 @@ export function Mission({ experiment }: { experiment: Experiment }) {
     : null;
   const reportAvailable = experiment.reports.length > 0;
   const found = experiment.analysis?.committedCoronerFindings;
+  const confirmed = experiment.analysis?.confirmedFindings;
+  const readOnlyShift = execution?.repairScope === 'none';
+  const repairDemo = readOnlyShift
+    ? archive?.experiments.find(
+        (item) =>
+          item.kind === 'fixture' &&
+          item.repairs.some(({ diff }) => Boolean(diff)),
+      )
+    : undefined;
+  const verificationDemo = readOnlyShift
+    ? archive?.experiments.find(
+        (item) =>
+          item.kind === 'fixture' &&
+          item.events.some(({ source }) => source === 'Warden') &&
+          item.repairs.some(({ before, after }) => before && after),
+      )
+    : undefined;
   const event = (name: string) =>
     experiment.events.some((entry) => entry.event === name);
   const crew = [
@@ -220,7 +270,11 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       role: 'Prepare the pinned experiment',
       icon: Crosshair,
       mascot: '/art/gravedigger.png',
-      status: event('experiment_created') ? 'Run initialized' : 'Not recorded',
+      status: event('experiment_created')
+        ? readOnlyShift
+          ? 'Experiment initialized'
+          : 'Run initialized'
+        : 'Not recorded',
       active: event('experiment_created'),
     },
     {
@@ -228,7 +282,14 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       role: 'Execute environment cells',
       icon: Grid3X3,
       mascot: '/art/shift-worker.png',
-      status: cells.length ? `${count(cells.length)} results` : 'No results',
+      status:
+        readOnlyShift &&
+        experiment.planned !== null &&
+        experiment.matrixFinishedAt
+          ? `${count(cells.length)}/${count(experiment.planned)} cells completed`
+          : cells.length
+            ? `${count(cells.length)} results`
+            : 'No results',
       active: cells.length > 0,
     },
     {
@@ -237,11 +298,13 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       icon: ScanLine,
       mascot: '/art/coroner.png',
       status:
-        found !== undefined
-          ? `${count(found)} committed`
-          : event('finding_committed')
-            ? 'Findings recorded'
-            : 'Not recorded',
+        confirmed !== undefined
+          ? `${count(confirmed)} confirmed findings`
+          : found !== undefined
+            ? `${count(found)} committed`
+            : event('finding_committed')
+              ? 'Findings recorded'
+              : 'Not recorded',
       active: Boolean(found || event('finding_committed')),
     },
     {
@@ -251,23 +314,38 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       mascot: '/art/necromancer.png',
       status: experiment.repairs.length
         ? `${experiment.repairs.length} candidate`
-        : 'No candidate recorded',
+        : readOnlyShift
+          ? 'Standby, read-only shift'
+          : 'No candidate recorded',
       active: experiment.repairs.length > 0,
+      demonstration: repairDemo,
+      capability: 'Repair capability',
     },
     {
       name: 'Warden',
       role: 'Independently verify repairs',
       icon: ShieldCheck,
       mascot: '/art/warden.png',
-      status: experiment.repairs[0]?.status ?? 'No verification recorded',
+      status:
+        experiment.repairs[0]?.status ??
+        (readOnlyShift
+          ? 'Standby, no repair submitted'
+          : 'No verification recorded'),
       active: experiment.repairs.length > 0,
+      demonstration: verificationDemo,
+      capability: 'Independent verification capability',
     },
     {
       name: 'Night Clerk',
       role: 'Summarize persisted evidence',
       icon: ClipboardList,
       mascot: '/art/night-clerk.png',
-      status: reportAvailable ? 'Report available' : 'No report available',
+      status:
+        readOnlyShift && event('report_recorded')
+          ? 'Morning Report generated'
+          : reportAvailable
+            ? 'Report available'
+            : 'No report available',
       active: reportAvailable,
     },
   ];
@@ -284,8 +362,10 @@ export function Mission({ experiment }: { experiment: Experiment }) {
           </h1>
           <p className="tagline">Some bugs only come out at night.</p>
           <p className="hero-description">
-            Autonomous environmental testing, failure investigation and
-            remediation. Powered by Omega, Tirion and SonarQube.
+            GRAVEYARD SHIFT is an autonomous software investigation system that
+            tests code across timezones and locales, reproduces hidden failures,
+            proposes authorized repairs and independently verifies them. Find
+            environment-dependent failures before they reach production.
           </p>
           <div className="hero-links">
             <Link to="/slab" className="mission-action">
@@ -307,6 +387,53 @@ export function Mission({ experiment }: { experiment: Experiment }) {
             </span>
           </div>
         </div>
+      </section>
+      {readOnlyShift && confirmed !== undefined && (
+        <p className="panel reviewer-banner">
+          <strong>Overnight results:</strong> {count(cells.length)} environment
+          cells completed · {launcherText} launcher elapsed · {count(passed)}{' '}
+          passed ·{' '}
+          {count(
+            cells.filter(({ status }) => status === 'assertion_failure').length,
+          )}{' '}
+          with assertion failures · {count(portable)} confirmed test portability
+          findings.
+        </p>
+      )}
+      <section className="panel info-panel" aria-label="Explore the evidence">
+        <h2>Explore the evidence</h2>
+        <ol className="reviewer-links">
+          <li>
+            <Link className="secondary-link" to="/slab">
+              Inspect the environment matrix
+            </Link>
+          </li>
+          <li>
+            <Link className="secondary-link" to="/morgue">
+              Understand reproduced failures
+            </Link>
+          </li>
+          {repairDemo && (
+            <li>
+              <Link
+                className="secondary-link"
+                to="/workshop"
+                experimentId={repairDemo.id}
+              >
+                Inspect repair and verification
+              </Link>
+            </li>
+          )}
+          <li>
+            <Link className="secondary-link" to="/night-log">
+              Inspect execution timestamps
+            </Link>{' '}
+            ·{' '}
+            <Link className="secondary-link" to="/morning-report">
+              Read the Morning Report
+            </Link>
+          </li>
+        </ol>
       </section>
       <MatrixSignal experiment={experiment} />
       <div className="section-head">
@@ -367,18 +494,53 @@ export function Mission({ experiment }: { experiment: Experiment }) {
           <h2>Duration evidence</h2>
           <dl className="fact-list">
             <div>
+              <dt>Launcher elapsed</dt>
+              <dd>{launcherText}</dd>
+            </div>
+            <div>
               <dt>Matrix elapsed</dt>
               <dd>{formatDuration(elapsed)}</dd>
             </div>
             <div>
-              <dt>Longest evidenced continuous interval</dt>
+              <dt>
+                {execution
+                  ? 'Matrix ledger start-to-finish span'
+                  : 'Longest evidenced continuous interval'}
+              </dt>
               <dd>{formatDuration(continuous)}</dd>
             </div>
             <div>
-              <dt>Six-hour qualification</dt>
-              <dd>Not claimed</dd>
+              <dt>Six-hour elapsed threshold</dt>
+              <dd>
+                {threshold}
+                {threshold === 'Met' && interruptions.length > 0
+                  ? ' (includes recorded interruptions)'
+                  : ''}
+              </dd>
+            </div>
+            <div>
+              <dt>Recorded interruptions</dt>
+              <dd>
+                {interruptions.length
+                  ? 'Stop, restart or recovery receipts present'
+                  : experiment.matrixLedgerEvents !== undefined
+                    ? 'None'
+                    : 'No interruption receipts projected'}
+              </dd>
+            </div>
+            <div>
+              <dt>Matrix ledger events</dt>
+              <dd>
+                {experiment.matrixLedgerEvents === undefined
+                  ? 'Not recorded'
+                  : count(experiment.matrixLedgerEvents)}
+              </dd>
             </div>
           </dl>
+          <p className="muted">
+            Persisted timestamps establish elapsed time, not independent proof
+            of uninterrupted or unattended operation.
+          </p>
           <Link className="secondary-link" to="/night-log">
             Inspect recovery boundaries <ArrowRight size={14} />
           </Link>
@@ -387,6 +549,12 @@ export function Mission({ experiment }: { experiment: Experiment }) {
           <div className="eyebrow">03 / Coroner ledger</div>
           <h2>Failure investigation</h2>
           <dl className="fact-list">
+            {experiment.analysis?.confirmedFindings !== undefined && (
+              <div>
+                <dt>Confirmed findings</dt>
+                <dd>{count(experiment.analysis.confirmedFindings)}</dd>
+              </div>
+            )}
             <div>
               <dt>Original fingerprints</dt>
               <dd>
@@ -417,6 +585,7 @@ export function Mission({ experiment }: { experiment: Experiment }) {
           </Link>
         </section>
       </div>
+      <ExecutionProvenance experiment={experiment} />
       <section className="panel crew-panel">
         <div className="section-head">
           <div>
@@ -428,28 +597,57 @@ export function Mission({ experiment }: { experiment: Experiment }) {
           </span>
         </div>
         <ol className="crew-list">
-          {crew.map(({ name, role, status, icon: Icon, mascot, active }, i) => (
-            <li key={name}>
-              <div className="crew-index mono">
-                <Icon size={18} aria-hidden="true" />{' '}
-                {String(i + 1).padStart(2, '0')}
-              </div>
-              <div className="crew-portrait">
-                <img
-                  src={mascot}
-                  alt={`${name} zombie mascot`}
-                  loading="lazy"
-                />
-              </div>
-              <strong>{name}</strong>
-              <span className="muted">{role}</span>
-              <span className={`crew-state mono ${active ? 'recorded' : ''}`}>
-                {status}
-              </span>
-            </li>
-          ))}
+          {crew.map(
+            (
+              {
+                name,
+                role,
+                status,
+                icon: Icon,
+                mascot,
+                active,
+                demonstration,
+                capability,
+              },
+              i,
+            ) => (
+              <li key={name}>
+                <div className="crew-index mono">
+                  <Icon size={18} aria-hidden="true" />{' '}
+                  {String(i + 1).padStart(2, '0')}
+                </div>
+                <div className="crew-portrait">
+                  <img
+                    src={mascot}
+                    alt={`${name} zombie mascot`}
+                    loading="lazy"
+                  />
+                </div>
+                <strong>{name}</strong>
+                <span className="muted">{role}</span>
+                <span className={`crew-state mono ${active ? 'recorded' : ''}`}>
+                  {status}
+                </span>
+                {demonstration && (
+                  <span className="muted">
+                    {capability} demonstrated in the{' '}
+                    <Link
+                      className="secondary-link"
+                      to="/workshop"
+                      experimentId={demonstration.id}
+                    >
+                      controlled repair experiment
+                    </Link>
+                    .
+                  </span>
+                )}
+              </li>
+            ),
+          )}
         </ol>
         <p className="muted crew-note">
+          {readOnlyShift &&
+            'Read-only discovery shifts intentionally do not authorize source modifications. '}
           Statuses describe archived evidence, not current agent activity.
         </p>
       </section>

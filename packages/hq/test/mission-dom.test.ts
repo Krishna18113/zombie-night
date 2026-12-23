@@ -2,14 +2,16 @@
 import { readFileSync } from 'node:fs';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router';
+import { HashRouter, MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { archiveSchema } from '../src/archive.js';
 import { Mission } from '../src/mission.js';
+import { Workspace } from '../src/main.js';
 
-const fixture = archiveSchema.parse(
+const archive = archiveSchema.parse(
   JSON.parse(readFileSync('packages/hq/public/evidence/archive.json', 'utf8')),
-).experiments[2]!;
+);
+const fixture = archive.experiments[2]!;
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
@@ -43,6 +45,244 @@ async function choose(label: string, value: string) {
     control.dispatchEvent(new Event('change', { bubbles: true }));
   });
 }
+
+it('opens a direct hash route, changes every experiment and navigates all dashboard sections', async () => {
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  window.history.replaceState(null, '', '#/workshop');
+  try {
+    await act(() =>
+      root.render(
+        createElement(HashRouter, null, createElement(Workspace, { archive })),
+      ),
+    );
+    expect(host.querySelector('h1')?.textContent).toContain('The Workshop');
+    expect(host.textContent).toContain('Read-only shift');
+    const selector = host.querySelector<HTMLSelectElement>('#experiment')!;
+    expect(selector.value).toBe(archive.experiments.at(-1)?.id);
+    for (const experiment of archive.experiments) {
+      await act(() => {
+        selector.value = experiment.id;
+        selector.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(selector.value).toBe(experiment.id);
+      expect(host.textContent).toContain(
+        experiment.kind === 'fixture'
+          ? 'Candidate patch'
+          : 'No repair candidate recorded',
+      );
+    }
+    const pages = [
+      'Mission Control',
+      'Slab',
+      'Morgue',
+      'The Workshop',
+      'Night Log',
+      'Morning Report',
+    ];
+    const links = host.querySelectorAll<HTMLAnchorElement>('nav a');
+    for (const [index, link] of links.entries()) {
+      await act(() => link.click());
+      expect(host.querySelector('h1')?.textContent).toContain(pages[index]);
+      expect(window.location.hash).toBe(link.hash);
+    }
+  } finally {
+    await act(() => root.render(null));
+    window.history.replaceState(null, '', '/');
+    scroll.mockRestore();
+  }
+});
+
+it.each([3, 4])(
+  'shows read-only lifecycle and opens the verified archive evidence from crew card %i',
+  async (index) => {
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    try {
+      await act(() =>
+        root.render(
+          createElement(
+            MemoryRouter,
+            null,
+            createElement(Workspace, { archive }),
+          ),
+        ),
+      );
+      const crew = [...host.querySelectorAll('.crew-list li')];
+      expect(
+        crew.map((card) => card.querySelector('.crew-state')?.textContent),
+      ).toEqual([
+        'Experiment initialized',
+        '841/841 cells completed',
+        '16 confirmed findings',
+        'Standby, read-only shift',
+        'Standby, no repair submitted',
+        'Morning Report generated',
+      ]);
+      expect(
+        crew
+          .slice(3, 5)
+          .every((card) => !card.querySelector('.crew-state.recorded')),
+      ).toBe(true);
+      expect(host.querySelector('.crew-note')?.textContent).toContain(
+        'intentionally do not authorize source modifications',
+      );
+      expect(crew[3]?.textContent).toContain('Repair capability demonstrated');
+      expect(crew[4]?.textContent).toContain(
+        'Independent verification capability demonstrated',
+      );
+      await act(() => crew[index]!.querySelector('a')!.click());
+      expect(host.querySelector<HTMLSelectElement>('#experiment')?.value).toBe(
+        fixture.id,
+      );
+      expect(host.querySelector('h1')?.textContent).toContain('The Workshop');
+      expect(host.textContent).toContain('NEEDS_REVIEW');
+      expect(host.textContent).toContain('No revision-bound gate recorded.');
+    } finally {
+      await act(() => root.render(null));
+      scroll.mockRestore();
+    }
+  },
+);
+
+it('does not claim capabilities without the corresponding archived evidence', async () => {
+  const experiment = archive.experiments.at(-1)!;
+  const withoutWarden = { ...fixture, events: [] };
+  const render = (candidate: typeof fixture) =>
+    act(() =>
+      root.render(
+        createElement(
+          MemoryRouter,
+          null,
+          createElement(Mission, {
+            experiment,
+            archive: { ...archive, experiments: [experiment, candidate] },
+          }),
+        ),
+      ),
+    );
+  await render(withoutWarden);
+  expect(host.querySelectorAll('.crew-list a')).toHaveLength(1);
+  expect(
+    host.querySelector('.crew-list a')?.parentElement?.textContent,
+  ).toContain('Repair capability');
+  expect(host.querySelector('.crew-list')?.textContent).not.toContain(
+    'Independent verification capability',
+  );
+  await render({ ...withoutWarden, repairs: [] });
+  expect(host.querySelectorAll('.crew-list a')).toHaveLength(0);
+});
+
+function HistoryControls() {
+  const navigate = useNavigate();
+  return createElement(
+    'div',
+    null,
+    ...[-1, 1].map((delta) =>
+      createElement(
+        'button',
+        {
+          key: delta,
+          'data-history': delta,
+          onClick: () => void navigate(delta),
+        },
+        String(delta),
+      ),
+    ),
+  );
+}
+
+it('preserves reviewer selection and route on return and history navigation', async () => {
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  const prior = archive.experiments[1]!;
+  const selected = () =>
+    host.querySelector<HTMLSelectElement>('#experiment')?.value;
+  const click = async (selector: string) =>
+    act(() => host.querySelector<HTMLElement>(selector)!.click());
+  try {
+    await act(() =>
+      root.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: [`/?experiment=${prior.id}`] },
+          createElement(Workspace, { archive }),
+          createElement(HistoryControls),
+        ),
+      ),
+    );
+    expect(selected()).toBe(prior.id);
+    expect(host.textContent).toContain('Six-hour elapsed thresholdNot met');
+    expect(host.textContent).toContain(
+      'Stop, restart or recovery receipts present',
+    );
+    // Start on Mission Control for a historical run, then choose the fixture using the existing selector.
+    await act(() => {
+      const select = host.querySelector<HTMLSelectElement>('#experiment')!;
+      select.value = fixture.id;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(host.textContent).toContain('Back to previous experiment');
+    await click('nav a[href^="/workshop"]');
+    expect(host.textContent).toContain('Previously failing cells passed');
+    await click('.reviewer-banner a');
+    expect(selected()).toBe(prior.id);
+    expect(host.querySelector('h1')?.textContent).toContain('Mission Control');
+    await click('[data-history="-1"]');
+    expect(selected()).toBe(fixture.id);
+    expect(host.querySelector('h1')?.textContent).toContain('The Workshop');
+    await click('[data-history="1"]');
+    expect(selected()).toBe(prior.id);
+    expect(host.querySelector('h1')?.textContent).toContain('Mission Control');
+  } finally {
+    scroll.mockRestore();
+  }
+});
+
+it('returns a direct fixture link to the overnight default and exposes reviewer exploration links', async () => {
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  try {
+    await act(() =>
+      root.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: [`/workshop?experiment=${fixture.id}`] },
+          createElement(Workspace, { archive }),
+        ),
+      ),
+    );
+    expect(host.textContent).toContain(
+      'These 21 cells belong to a separate fixture',
+    );
+    await act(() =>
+      host.querySelector<HTMLAnchorElement>('.reviewer-banner a')!.click(),
+    );
+    expect(host.querySelector<HTMLSelectElement>('#experiment')?.value).toBe(
+      archive.experiments.at(-1)?.id,
+    );
+    const clock = [...host.querySelectorAll('dl')].find((item) =>
+      item.textContent?.includes('Six-hour elapsed threshold'),
+    );
+    for (const datum of ['7h 28m 22s', '7h 10m 34s', 'Met', 'None', '2,529'])
+      expect(clock?.textContent).toContain(datum);
+    const links = [
+      ...host.querySelectorAll<HTMLAnchorElement>(
+        '[aria-label="Explore the evidence"] a',
+      ),
+    ];
+    expect(links.map((link) => link.pathname)).toEqual([
+      '/slab',
+      '/morgue',
+      '/workshop',
+      '/night-log',
+      '/morning-report',
+    ]);
+    await act(() => links[2]!.click());
+    expect(host.querySelector<HTMLSelectElement>('#experiment')?.value).toBe(
+      fixture.id,
+    );
+    expect(host.textContent).toContain('NEEDS_REVIEW');
+  } finally {
+    scroll.mockRestore();
+  }
+});
 
 it('renders six distinct agent portraits and archived lifecycle statuses', async () => {
   await mount();
@@ -120,6 +360,9 @@ it('reports missing cells and incomplete lifecycle evidence honestly', async () 
     reports: [],
   });
   expect(host.textContent).toContain('Incomplete archive');
+  expect(host.querySelector('.mission-detail')?.textContent).toContain(
+    'Six-hour elapsed thresholdNot recorded',
+  );
   expect(host.textContent).toContain('Plan size unavailable');
   expect(host.textContent).toContain('No candidate recorded');
   expect(host.textContent).toContain('No report available');

@@ -15,14 +15,30 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { HashRouter, NavLink, Route, Routes, useLocation } from 'react-router';
-import { archiveSchema, type Archive, type Experiment } from './archive.js';
+import {
+  HashRouter,
+  NavLink,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router';
+import { archiveSchema, defaultExperiment, type Archive } from './archive.js';
 import { Mission } from './mission.js';
 import { LiveMonitor } from './live-monitor.js';
 import { Morgue, Slab } from './investigations.js';
 import { MorningReport, NightLog, Workshop } from './aftercare.js';
+import { experimentPath } from './experiment-link.js';
 import './style.css';
 
+const descriptions = [
+  'Overview & results',
+  'Environment test matrix',
+  'Failure & root-cause analysis',
+  'AI repair & verification',
+  'Execution timeline',
+  'Final results & evidence',
+];
 const pages = [
   { path: '/', title: 'Mission Control', icon: Activity, view: Mission },
   { path: '/slab', title: 'The Slab', icon: Grid3X3, view: Slab },
@@ -43,23 +59,32 @@ const pages = [
 ];
 
 export function Workspace({ archive }: { archive: Archive }) {
-  const [selection, setSelection] = useState(
-    () =>
-      archive.experiments.reduce((primary, item) =>
-        item.cells.length > primary.cells.length ? item : primary,
-      ).id,
-  );
   const [menu, setMenu] = useState(false);
-  const { pathname } = useLocation();
+  const { pathname, search, state } = useLocation();
+  const navigate = useNavigate();
+  const selection = new URLSearchParams(search).get('experiment');
+  const latest = defaultExperiment(archive);
   const experiment =
-    archive.experiments.find((item) => item.id === selection) ??
-    archive.experiments[0]!;
+    archive.experiments.find((item) => item.id === selection) ?? latest;
+  const returnTo =
+    typeof state?.returnTo === 'string' &&
+    pages.some(({ path }) => path === state.returnTo.split('?')[0])
+      ? state.returnTo
+      : experimentPath('/', latest.id);
+  const returnId = new URLSearchParams(returnTo.split('?')[1]).get(
+    'experiment',
+  );
   useEffect(() => {
     document.title = `${pages.find((p) => p.path === pathname)?.title ?? 'Archive'} · ZOMBIE HQ`;
     window.scrollTo(0, 0);
   }, [pathname]);
-  const select = (id: Experiment['id']) => {
-    setSelection(id);
+  const select = (id: string) => {
+    const fixture = archive.experiments.some(
+      (item) => item.id === id && item.kind === 'fixture',
+    );
+    void navigate(experimentPath(pathname, id), {
+      state: fixture ? { returnTo: pathname + search } : null,
+    });
     setMenu(false);
   };
   return (
@@ -78,7 +103,12 @@ export function Workspace({ archive }: { archive: Archive }) {
         className={`sidebar ${menu ? 'is-open' : ''}`}
         aria-label="Workspace sidebar"
       >
-        <NavLink className="brand" to="/" onClick={() => setMenu(false)}>
+        <NavLink
+          className="brand"
+          to={experimentPath('/', selection)}
+          state={state}
+          onClick={() => setMenu(false)}
+        >
           <span className="brand-icon">
             <Layers3 size={22} aria-hidden="true" />
           </span>
@@ -93,15 +123,19 @@ export function Workspace({ archive }: { archive: Archive }) {
           <span>01 /</span> Operations
         </div>
         <nav aria-label="Main navigation">
-          {pages.map(({ path, title, icon: Icon }) => (
+          {pages.map(({ path, title, icon: Icon }, index) => (
             <NavLink
               key={path}
               end={path === '/'}
-              to={path}
+              to={experimentPath(path, selection)}
+              state={state}
               onClick={() => setMenu(false)}
             >
               <Icon size={17} aria-hidden="true" />
-              {title}
+              <span>
+                {title}
+                <small className="nav-description">{descriptions[index]}</small>
+              </span>
             </NavLink>
           ))}
         </nav>
@@ -170,7 +204,9 @@ export function Workspace({ archive }: { archive: Archive }) {
             </span>
             <span className="mono top-completion">
               {experiment.matrixFinishedAt
-                ? 'Matrix complete'
+                ? experiment.execution
+                  ? 'Shift completed successfully'
+                  : 'Matrix complete'
                 : 'Incomplete evidence'}
             </span>
           </div>
@@ -184,6 +220,26 @@ export function Workspace({ archive }: { archive: Archive }) {
           </div>
         </header>
         <main className="content" id="workspace-content" tabIndex={-1}>
+          {experiment.kind === 'fixture' && (
+            <section
+              className="panel reviewer-banner"
+              aria-label="Controlled repair experiment"
+            >
+              <div>
+                <strong>Controlled repair experiment</strong>
+                <p className="muted">
+                  These {experiment.cells.length} cells belong to a separate
+                  fixture for repair generation and independent verification,
+                  not the overnight investigation.
+                </p>
+              </div>
+              <NavLink className="mission-action" to={returnTo}>
+                {!returnId || returnId === latest.id
+                  ? 'Back to overnight experiment'
+                  : 'Back to previous experiment'}
+              </NavLink>
+            </section>
+          )}
           {pathname === '/' &&
             import.meta.env.DEV &&
             import.meta.env.VITE_LOCAL_MONITOR === '1' && <LiveMonitor />}
@@ -192,7 +248,17 @@ export function Workspace({ archive }: { archive: Archive }) {
               <Route
                 key={path}
                 path={path}
-                element={<View key={experiment.id} experiment={experiment} />}
+                element={
+                  View === Mission ? (
+                    <Mission
+                      key={experiment.id}
+                      experiment={experiment}
+                      archive={archive}
+                    />
+                  ) : (
+                    <View key={experiment.id} experiment={experiment} />
+                  )
+                }
               />
             ))}
             <Route
@@ -268,5 +334,6 @@ function App() {
   );
 }
 
-if (typeof document !== 'undefined')
-  createRoot(document.getElementById('root')!).render(<App />);
+const container =
+  typeof document === 'undefined' ? null : document.getElementById('root');
+if (container) createRoot(container).render(<App />);
