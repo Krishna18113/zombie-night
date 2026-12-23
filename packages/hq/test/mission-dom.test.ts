@@ -92,6 +92,86 @@ it('opens a direct hash route, changes every experiment and navigates all dashbo
   }
 });
 
+it.each([3, 4])(
+  'shows read-only lifecycle and opens the verified archive evidence from crew card %i',
+  async (index) => {
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    try {
+      await act(() =>
+        root.render(
+          createElement(
+            MemoryRouter,
+            null,
+            createElement(Workspace, { archive }),
+          ),
+        ),
+      );
+      const crew = [...host.querySelectorAll('.crew-list li')];
+      expect(
+        crew.map((card) => card.querySelector('.crew-state')?.textContent),
+      ).toEqual([
+        'Experiment initialized',
+        '841/841 cells completed',
+        '16 confirmed findings',
+        'Standby, read-only shift',
+        'Standby, no repair submitted',
+        'Morning Report generated',
+      ]);
+      expect(
+        crew
+          .slice(3, 5)
+          .every((card) => !card.querySelector('.crew-state.recorded')),
+      ).toBe(true);
+      expect(host.querySelector('.crew-note')?.textContent).toContain(
+        'intentionally do not authorize source modifications',
+      );
+      expect(crew[3]?.textContent).toContain('Repair capability demonstrated');
+      expect(crew[4]?.textContent).toContain(
+        'Independent verification capability demonstrated',
+      );
+      await act(() => crew[index]!.querySelector('a')!.click());
+      expect(host.querySelector<HTMLSelectElement>('#experiment')?.value).toBe(
+        fixture.id,
+      );
+      expect(host.querySelector('h1')?.textContent).toContain('The Workshop');
+      expect(host.textContent).toContain('NEEDS_REVIEW');
+      expect(host.textContent).toContain('No revision-bound gate recorded.');
+    } finally {
+      await act(() => root.render(null));
+      scroll.mockRestore();
+    }
+  },
+);
+
+it('does not claim capabilities without the corresponding archived evidence', async () => {
+  const experiment = archive.experiments.at(-1)!;
+  const withoutWarden = { ...fixture, events: [] };
+  const render = (candidate: typeof fixture) =>
+    act(() =>
+      root.render(
+        createElement(
+          MemoryRouter,
+          null,
+          createElement(Mission, {
+            experiment,
+            archive: { ...archive, experiments: [experiment, candidate] },
+            selectExperiment: vi.fn(),
+          }),
+        ),
+      ),
+    );
+  await render(withoutWarden);
+  expect(host.querySelectorAll('.crew-list a')).toHaveLength(1);
+  expect(
+    host.querySelector('.crew-list a')?.parentElement?.textContent,
+  ).toContain('Repair capability');
+  expect(host.querySelector('.crew-list')?.textContent).not.toContain(
+    'Independent verification capability',
+  );
+  await render({ ...withoutWarden, repairs: [] });
+  expect(host.querySelectorAll('.crew-list a')).toHaveLength(0);
+});
+
 it('renders six distinct agent portraits and archived lifecycle statuses', async () => {
   await mount();
   const crew = [...host.querySelectorAll('.crew-list li')];

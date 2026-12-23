@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router';
 import { useState } from 'react';
-import type { Experiment } from './archive.js';
+import type { Archive, Experiment } from './archive.js';
 import { ExecutionProvenance } from './aftercare.js';
 import {
   elapsedMatrixTime,
@@ -189,7 +189,15 @@ function MatrixSignal({ experiment }: { experiment: Experiment }) {
   );
 }
 
-export function Mission({ experiment }: { experiment: Experiment }) {
+export function Mission({
+  experiment,
+  archive,
+  selectExperiment,
+}: {
+  experiment: Experiment;
+  archive?: Archive;
+  selectExperiment?: (id: string) => void;
+}) {
   const cells = experiment.cells.filter(({ status }) => status !== 'unknown');
   const passed = cells.filter(({ status }) => status === 'passed').length;
   const failed = cells.length - passed;
@@ -220,6 +228,25 @@ export function Mission({ experiment }: { experiment: Experiment }) {
     : null;
   const reportAvailable = experiment.reports.length > 0;
   const found = experiment.analysis?.committedCoronerFindings;
+  const confirmed = experiment.analysis?.confirmedFindings;
+  const readOnlyShift = execution?.repairScope === 'none';
+  const repairDemo =
+    readOnlyShift && selectExperiment
+      ? archive?.experiments.find(
+          (item) =>
+            item.kind === 'fixture' &&
+            item.repairs.some(({ diff }) => Boolean(diff)),
+        )
+      : undefined;
+  const verificationDemo =
+    readOnlyShift && selectExperiment
+      ? archive?.experiments.find(
+          (item) =>
+            item.kind === 'fixture' &&
+            item.events.some(({ source }) => source === 'Warden') &&
+            item.repairs.some(({ before, after }) => before && after),
+        )
+      : undefined;
   const event = (name: string) =>
     experiment.events.some((entry) => entry.event === name);
   const crew = [
@@ -228,7 +255,11 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       role: 'Prepare the pinned experiment',
       icon: Crosshair,
       mascot: '/art/gravedigger.png',
-      status: event('experiment_created') ? 'Run initialized' : 'Not recorded',
+      status: event('experiment_created')
+        ? readOnlyShift
+          ? 'Experiment initialized'
+          : 'Run initialized'
+        : 'Not recorded',
       active: event('experiment_created'),
     },
     {
@@ -236,7 +267,14 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       role: 'Execute environment cells',
       icon: Grid3X3,
       mascot: '/art/shift-worker.png',
-      status: cells.length ? `${count(cells.length)} results` : 'No results',
+      status:
+        readOnlyShift &&
+        experiment.planned !== null &&
+        experiment.matrixFinishedAt
+          ? `${count(cells.length)}/${count(experiment.planned)} cells completed`
+          : cells.length
+            ? `${count(cells.length)} results`
+            : 'No results',
       active: cells.length > 0,
     },
     {
@@ -245,11 +283,13 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       icon: ScanLine,
       mascot: '/art/coroner.png',
       status:
-        found !== undefined
-          ? `${count(found)} committed`
-          : event('finding_committed')
-            ? 'Findings recorded'
-            : 'Not recorded',
+        confirmed !== undefined
+          ? `${count(confirmed)} confirmed findings`
+          : found !== undefined
+            ? `${count(found)} committed`
+            : event('finding_committed')
+              ? 'Findings recorded'
+              : 'Not recorded',
       active: Boolean(found || event('finding_committed')),
     },
     {
@@ -259,25 +299,38 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       mascot: '/art/necromancer.png',
       status: experiment.repairs.length
         ? `${experiment.repairs.length} candidate`
-        : execution?.repairScope === 'none'
-          ? 'Not authorized'
+        : readOnlyShift
+          ? 'Standby, read-only shift'
           : 'No candidate recorded',
       active: experiment.repairs.length > 0,
+      demonstration: repairDemo,
+      capability: 'Repair capability',
     },
     {
       name: 'Warden',
       role: 'Independently verify repairs',
       icon: ShieldCheck,
       mascot: '/art/warden.png',
-      status: experiment.repairs[0]?.status ?? 'No verification recorded',
+      status:
+        experiment.repairs[0]?.status ??
+        (readOnlyShift
+          ? 'Standby, no repair submitted'
+          : 'No verification recorded'),
       active: experiment.repairs.length > 0,
+      demonstration: verificationDemo,
+      capability: 'Independent verification capability',
     },
     {
       name: 'Night Clerk',
       role: 'Summarize persisted evidence',
       icon: ClipboardList,
       mascot: '/art/night-clerk.png',
-      status: reportAvailable ? 'Report available' : 'No report available',
+      status:
+        readOnlyShift && event('report_recorded')
+          ? 'Morning Report generated'
+          : reportAvailable
+            ? 'Report available'
+            : 'No report available',
       active: reportAvailable,
     },
   ];
@@ -457,28 +510,57 @@ export function Mission({ experiment }: { experiment: Experiment }) {
           </span>
         </div>
         <ol className="crew-list">
-          {crew.map(({ name, role, status, icon: Icon, mascot, active }, i) => (
-            <li key={name}>
-              <div className="crew-index mono">
-                <Icon size={18} aria-hidden="true" />{' '}
-                {String(i + 1).padStart(2, '0')}
-              </div>
-              <div className="crew-portrait">
-                <img
-                  src={mascot}
-                  alt={`${name} zombie mascot`}
-                  loading="lazy"
-                />
-              </div>
-              <strong>{name}</strong>
-              <span className="muted">{role}</span>
-              <span className={`crew-state mono ${active ? 'recorded' : ''}`}>
-                {status}
-              </span>
-            </li>
-          ))}
+          {crew.map(
+            (
+              {
+                name,
+                role,
+                status,
+                icon: Icon,
+                mascot,
+                active,
+                demonstration,
+                capability,
+              },
+              i,
+            ) => (
+              <li key={name}>
+                <div className="crew-index mono">
+                  <Icon size={18} aria-hidden="true" />{' '}
+                  {String(i + 1).padStart(2, '0')}
+                </div>
+                <div className="crew-portrait">
+                  <img
+                    src={mascot}
+                    alt={`${name} zombie mascot`}
+                    loading="lazy"
+                  />
+                </div>
+                <strong>{name}</strong>
+                <span className="muted">{role}</span>
+                <span className={`crew-state mono ${active ? 'recorded' : ''}`}>
+                  {status}
+                </span>
+                {demonstration && (
+                  <span className="muted">
+                    {capability} demonstrated in the{' '}
+                    <Link
+                      className="secondary-link"
+                      to="/workshop"
+                      onClick={() => selectExperiment?.(demonstration.id)}
+                    >
+                      controlled repair experiment
+                    </Link>
+                    .
+                  </span>
+                )}
+              </li>
+            ),
+          )}
         </ol>
         <p className="muted crew-note">
+          {readOnlyShift &&
+            'Read-only discovery shifts intentionally do not authorize source modifications. '}
           Statuses describe archived evidence, not current agent activity.
         </p>
       </section>

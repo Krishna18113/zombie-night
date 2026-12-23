@@ -196,7 +196,18 @@ export function Workspace({ archive }: { archive: Archive }) {
               <Route
                 key={path}
                 path={path}
-                element={<View key={experiment.id} experiment={experiment} />}
+                element={
+                  View === Mission ? (
+                    <Mission
+                      key={experiment.id}
+                      experiment={experiment}
+                      archive={archive}
+                      selectExperiment={select}
+                    />
+                  ) : (
+                    <View key={experiment.id} experiment={experiment} />
+                  )
+                }
               />
             ))}
             <Route
