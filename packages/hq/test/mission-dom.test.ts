@@ -103,7 +103,16 @@ it('reports missing cells and incomplete lifecycle evidence honestly', async () 
     ...fixture,
     planned: null,
     matrixFinishedAt: null,
-    cells: [cell, { ...cell, id: 'other', locale: 'fr-FR', status: 'unknown' }],
+    cells: [
+      cell,
+      {
+        ...cell,
+        id: 'other',
+        timezone: 'Asia/Kolkata',
+        locale: 'fr-FR',
+        status: 'unknown',
+      },
+    ],
     analysis: null,
     families: [],
     events: [],
@@ -117,6 +126,13 @@ it('reports missing cells and incomplete lifecycle evidence honestly', async () 
   expect(host.querySelector('progress')).toBeNull();
   expect(host.querySelector('.metric-grid')?.textContent).toContain('1');
   await choose('Locale', 'fr-FR');
+  expect(host.querySelector('.matrix-inspector strong')?.textContent).toBe(
+    'Not recorded',
+  );
+  expect(host.querySelector('.matrix-inspector')?.textContent).toContain(
+    'No reason recorded',
+  );
+  await choose('Timezone', 'Asia/Kolkata');
   expect(host.querySelector('.matrix-inspector strong')?.textContent).toBe(
     'unknown',
   );
