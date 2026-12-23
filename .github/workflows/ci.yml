@@ -26,6 +26,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      - run: npm run format:check
       - run: npm run build
       - run: npm run build --workspace=packages/hq
       - run: npm run test:export --workspace=packages/hq
@@ -34,7 +35,6 @@ jobs:
       - name: Check LCOV output
         run: test -s coverage/lcov.info
       - name: Save LCOV for SonarQube Cloud
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/phase6-night-clerk')
         uses: actions/upload-artifact@v4
         with:
           name: vitest-lcov
@@ -43,7 +43,9 @@ jobs:
           retention-days: 1
 
   sonar:
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/phase6-night-clerk')
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/phase6-night-clerk'))
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -70,4 +72,3 @@ jobs:
         with:
           args: >-
             -Dsonar.qualitygate.wait=true
-            -Dsonar.branch.name=${{ github.ref_name }}

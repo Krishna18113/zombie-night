@@ -4,7 +4,7 @@ In the linked SonarQube Cloud project, turn off **Automatic Analysis** before ru
 
 The GitHub repository is bound to organization `krishna18113` and project `Krishna18113_zombie-night`. The organization has enabled secretless analysis. The scan job exchanges GitHub's OIDC identity for a short-lived, project-scoped credential immediately before scanning. No repository secret or variable is required.
 
-CI runs typecheck, lint, tests, and Vitest coverage on pull requests and `main`. Only the separate `main` scan job has OIDC permission. It downloads the report from the checks job into `coverage/lcov.info`; the scanner imports it using the root `sonar-project.properties` and waits for the quality gate. After disabling automatic analysis, run **CI** on `main` from the Actions tab or push a commit. Check the Cloud analysis and gate for that same commit SHA.
+CI runs typecheck, lint, formatting checks, tests, and Vitest coverage on pull requests and `main`. The scan job runs on `main`, `phase6-night-clerk`, and same-repository pull requests. It has OIDC permission and downloads the report from the checks job into `coverage/lcov.info`; the scanner imports it using the root `sonar-project.properties` and waits for the quality gate. GitHub Actions supplies branch or pull request context to the scanner. Check the Cloud analysis and gate for the pull request before merging.
 
 ## Phase 6 branch scan status
 
