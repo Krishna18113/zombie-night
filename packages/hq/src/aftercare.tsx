@@ -9,7 +9,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { ExperimentLink as Link } from './experiment-link.js';
 import { classifications, type Experiment } from './archive.js';
 import {
   chronologicalEvents,
@@ -271,6 +271,40 @@ export function Workshop({ experiment }: ViewProps) {
         Inspect the retained candidate patch and Warden’s independent checks.
         This archive cannot apply or publish a repair.
       </ViewHeading>
+      {experiment.kind === 'fixture' && experiment.repairMatrix && (
+        <section className="panel aftercare-panel">
+          <h2>What this repair demonstration shows</h2>
+          <p>
+            The controlled fixture tests a Tirion-generated candidate patch
+            across {count(experiment.cells.length)} environment cells. Warden
+            independently reran the regression and matrix.
+          </p>
+          <dl className="aftercare-facts">
+            <Fact label="Previously failing cells passed">
+              {count(experiment.repairMatrix.fixed)}
+            </Fact>
+            <Fact label="Previously passing cells still passed">
+              {count(experiment.repairMatrix.stillPassing)}
+            </Fact>
+            <Fact label="New failures">
+              {count(experiment.repairMatrix.introduced)}
+            </Fact>
+          </dl>
+          {experiment.repairs.some(
+            ({ status, sonar, before, after }) =>
+              status === 'NEEDS_REVIEW' &&
+              !sonar &&
+              before?.status === 'assertion_failure' &&
+              after?.status === 'passed',
+          ) && (
+            <p>
+              Independent behavioral verification succeeded. Final acceptance
+              remains <strong>NEEDS_REVIEW</strong> because no revision-bound
+              SonarQube gate was recorded.
+            </p>
+          )}
+        </section>
+      )}
       {experiment.repairs.length ? (
         experiment.repairs.map((repair, index) => (
           <RepairCard key={repair.id} repair={repair} index={index} />

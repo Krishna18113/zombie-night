@@ -2481,6 +2481,7 @@
 "matrixFinishedAt":"2026-12-20T17:57:37.847Z",
 "updatedAt":"2026-12-20T18:08:31.936Z",
 "planned":21,
+"repairMatrix":{"fixed":4,"stillPassing":17,"introduced":0},
 "cells":[
 {"id":"baseline","timezone":"UTC","locale":"en-US","status":"passed","durationMs":2629,"reason":"Test command exited successfully"},
 {"id":"UTC_en-US","timezone":"UTC","locale":"en-US","status":"passed","durationMs":1388,"reason":"Test command exited successfully"},
@@ -2544,6 +2545,7 @@
 "updatedAt":"2026-12-23T02:11:09.8153585Z",
 "planned":841,
 "execution":{"revision":"020593f2d5b60e4de04197fd7e1ef74d0a93f096","targetVersion":"4.1.0","startedAt":"2026-12-22T18:42:47.9631936Z","finishedAt":"2026-12-23T02:11:09.8153585Z","exitCode":0,"workers":1,"investigationLimit":16,"repairScope":"none","mode":"docker"},
+"matrixLedgerEvents":2529,
 "cells":[
 {"id":"baseline","timezone":"UTC","locale":"en-US","status":"passed","durationMs":110670,"reason":"Test command exited successfully"},
 {"id":"UTC_en-IN","timezone":"UTC","locale":"en-IN","status":"passed","durationMs":31223,"reason":"Test command exited successfully"},

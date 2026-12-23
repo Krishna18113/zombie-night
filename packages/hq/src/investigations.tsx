@@ -23,7 +23,8 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
+import { ExperimentLink as Link } from './experiment-link.js';
 import {
   classifications,
   type Category,

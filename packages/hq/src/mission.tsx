@@ -13,7 +13,7 @@ import {
   ShieldCheck,
   Wrench,
 } from 'lucide-react';
-import { Link } from 'react-router';
+import { ExperimentLink as Link } from './experiment-link.js';
 import { useState } from 'react';
 import type { Archive, Experiment } from './archive.js';
 import { ExecutionProvenance } from './aftercare.js';
@@ -192,11 +192,9 @@ function MatrixSignal({ experiment }: { experiment: Experiment }) {
 export function Mission({
   experiment,
   archive,
-  selectExperiment,
 }: {
   experiment: Experiment;
   archive?: Archive;
-  selectExperiment?: (id: string) => void;
 }) {
   const cells = experiment.cells.filter(({ status }) => status !== 'unknown');
   const passed = cells.filter(({ status }) => status === 'passed').length;
@@ -210,6 +208,25 @@ export function Mission({
       })
     : null;
   const continuous = longestVerifiedInterval(experiment.events);
+  const interruptions = experiment.events.filter(({ event }) =>
+    [
+      'experiment_stopped',
+      'experiment_restarting',
+      'worker_interrupted',
+      'worker_recovered',
+      'investigation_restarted',
+    ].includes(event),
+  );
+  const thresholdDuration = launcherElapsed ?? elapsed;
+  const threshold =
+    thresholdDuration === null
+      ? 'Not recorded'
+      : thresholdDuration >= 6 * 60 * 60 * 1000
+        ? 'Met'
+        : 'Not met';
+  const launcherText = formatDuration(
+    launcherElapsed === null ? null : Math.round(launcherElapsed / 1000) * 1000,
+  );
   const verified = experiment.families.filter(
     (family) => family.category === 'Verified application defect',
   ).length;
@@ -230,23 +247,21 @@ export function Mission({
   const found = experiment.analysis?.committedCoronerFindings;
   const confirmed = experiment.analysis?.confirmedFindings;
   const readOnlyShift = execution?.repairScope === 'none';
-  const repairDemo =
-    readOnlyShift && selectExperiment
-      ? archive?.experiments.find(
-          (item) =>
-            item.kind === 'fixture' &&
-            item.repairs.some(({ diff }) => Boolean(diff)),
-        )
-      : undefined;
-  const verificationDemo =
-    readOnlyShift && selectExperiment
-      ? archive?.experiments.find(
-          (item) =>
-            item.kind === 'fixture' &&
-            item.events.some(({ source }) => source === 'Warden') &&
-            item.repairs.some(({ before, after }) => before && after),
-        )
-      : undefined;
+  const repairDemo = readOnlyShift
+    ? archive?.experiments.find(
+        (item) =>
+          item.kind === 'fixture' &&
+          item.repairs.some(({ diff }) => Boolean(diff)),
+      )
+    : undefined;
+  const verificationDemo = readOnlyShift
+    ? archive?.experiments.find(
+        (item) =>
+          item.kind === 'fixture' &&
+          item.events.some(({ source }) => source === 'Warden') &&
+          item.repairs.some(({ before, after }) => before && after),
+      )
+    : undefined;
   const event = (name: string) =>
     experiment.events.some((entry) => entry.event === name);
   const crew = [
@@ -347,8 +362,10 @@ export function Mission({
           </h1>
           <p className="tagline">Some bugs only come out at night.</p>
           <p className="hero-description">
-            Autonomous environmental testing, failure investigation and
-            remediation. Powered by Omega, Tirion and SonarQube.
+            GRAVEYARD SHIFT is an autonomous software investigation system that
+            tests code across timezones and locales, reproduces hidden failures,
+            proposes authorized repairs and independently verifies them. Find
+            environment-dependent failures before they reach production.
           </p>
           <div className="hero-links">
             <Link to="/slab" className="mission-action">
@@ -370,6 +387,53 @@ export function Mission({
             </span>
           </div>
         </div>
+      </section>
+      {readOnlyShift && confirmed !== undefined && (
+        <p className="panel reviewer-banner">
+          <strong>Overnight results:</strong> {count(cells.length)} environment
+          cells completed · {launcherText} launcher elapsed · {count(passed)}{' '}
+          passed ·{' '}
+          {count(
+            cells.filter(({ status }) => status === 'assertion_failure').length,
+          )}{' '}
+          with assertion failures · {count(portable)} confirmed test portability
+          findings.
+        </p>
+      )}
+      <section className="panel info-panel" aria-label="Explore the evidence">
+        <h2>Explore the evidence</h2>
+        <ol className="reviewer-links">
+          <li>
+            <Link className="secondary-link" to="/slab">
+              Inspect the environment matrix
+            </Link>
+          </li>
+          <li>
+            <Link className="secondary-link" to="/morgue">
+              Understand reproduced failures
+            </Link>
+          </li>
+          {repairDemo && (
+            <li>
+              <Link
+                className="secondary-link"
+                to="/workshop"
+                experimentId={repairDemo.id}
+              >
+                Inspect repair and verification
+              </Link>
+            </li>
+          )}
+          <li>
+            <Link className="secondary-link" to="/night-log">
+              Inspect execution timestamps
+            </Link>{' '}
+            ·{' '}
+            <Link className="secondary-link" to="/morning-report">
+              Read the Morning Report
+            </Link>
+          </li>
+        </ol>
       </section>
       <MatrixSignal experiment={experiment} />
       <div className="section-head">
@@ -429,14 +493,10 @@ export function Mission({
           <div className="eyebrow">02 / Execution clock</div>
           <h2>Duration evidence</h2>
           <dl className="fact-list">
-            {launcherElapsed !== null && (
-              <div>
-                <dt>Launcher elapsed</dt>
-                <dd>
-                  {formatDuration(Math.round(launcherElapsed / 1000) * 1000)}
-                </dd>
-              </div>
-            )}
+            <div>
+              <dt>Launcher elapsed</dt>
+              <dd>{launcherText}</dd>
+            </div>
             <div>
               <dt>Matrix elapsed</dt>
               <dd>{formatDuration(elapsed)}</dd>
@@ -450,10 +510,37 @@ export function Mission({
               <dd>{formatDuration(continuous)}</dd>
             </div>
             <div>
-              <dt>Six-hour qualification</dt>
-              <dd>Not claimed</dd>
+              <dt>Six-hour elapsed threshold</dt>
+              <dd>
+                {threshold}
+                {threshold === 'Met' && interruptions.length > 0
+                  ? ' (includes recorded interruptions)'
+                  : ''}
+              </dd>
+            </div>
+            <div>
+              <dt>Recorded interruptions</dt>
+              <dd>
+                {interruptions.length
+                  ? 'Stop, restart or recovery receipts present'
+                  : experiment.matrixLedgerEvents !== undefined
+                    ? 'None'
+                    : 'No interruption receipts projected'}
+              </dd>
+            </div>
+            <div>
+              <dt>Matrix ledger events</dt>
+              <dd>
+                {experiment.matrixLedgerEvents === undefined
+                  ? 'Not recorded'
+                  : count(experiment.matrixLedgerEvents)}
+              </dd>
             </div>
           </dl>
+          <p className="muted">
+            Persisted timestamps establish elapsed time, not independent proof
+            of uninterrupted or unattended operation.
+          </p>
           <Link className="secondary-link" to="/night-log">
             Inspect recovery boundaries <ArrowRight size={14} />
           </Link>
@@ -547,7 +634,7 @@ export function Mission({
                     <Link
                       className="secondary-link"
                       to="/workshop"
-                      onClick={() => selectExperiment?.(demonstration.id)}
+                      experimentId={demonstration.id}
                     >
                       controlled repair experiment
                     </Link>

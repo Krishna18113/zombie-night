@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { HashRouter, MemoryRouter } from 'react-router';
+import { HashRouter, MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { archiveSchema } from '../src/archive.js';
 import { Mission } from '../src/mission.js';
@@ -155,7 +155,6 @@ it('does not claim capabilities without the corresponding archived evidence', as
           createElement(Mission, {
             experiment,
             archive: { ...archive, experiments: [experiment, candidate] },
-            selectExperiment: vi.fn(),
           }),
         ),
       ),
@@ -170,6 +169,119 @@ it('does not claim capabilities without the corresponding archived evidence', as
   );
   await render({ ...withoutWarden, repairs: [] });
   expect(host.querySelectorAll('.crew-list a')).toHaveLength(0);
+});
+
+function HistoryControls() {
+  const navigate = useNavigate();
+  return createElement(
+    'div',
+    null,
+    ...[-1, 1].map((delta) =>
+      createElement(
+        'button',
+        {
+          key: delta,
+          'data-history': delta,
+          onClick: () => void navigate(delta),
+        },
+        String(delta),
+      ),
+    ),
+  );
+}
+
+it('preserves reviewer selection and route on return and history navigation', async () => {
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  const prior = archive.experiments[1]!;
+  const selected = () =>
+    host.querySelector<HTMLSelectElement>('#experiment')?.value;
+  const click = async (selector: string) =>
+    act(() => host.querySelector<HTMLElement>(selector)!.click());
+  try {
+    await act(() =>
+      root.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: [`/?experiment=${prior.id}`] },
+          createElement(Workspace, { archive }),
+          createElement(HistoryControls),
+        ),
+      ),
+    );
+    expect(selected()).toBe(prior.id);
+    expect(host.textContent).toContain('Six-hour elapsed thresholdNot met');
+    expect(host.textContent).toContain(
+      'Stop, restart or recovery receipts present',
+    );
+    // Start on Mission Control for a historical run, then choose the fixture using the existing selector.
+    await act(() => {
+      const select = host.querySelector<HTMLSelectElement>('#experiment')!;
+      select.value = fixture.id;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(host.textContent).toContain('Back to previous experiment');
+    await click('nav a[href^="/workshop"]');
+    expect(host.textContent).toContain('Previously failing cells passed');
+    await click('.reviewer-banner a');
+    expect(selected()).toBe(prior.id);
+    expect(host.querySelector('h1')?.textContent).toContain('Mission Control');
+    await click('[data-history="-1"]');
+    expect(selected()).toBe(fixture.id);
+    expect(host.querySelector('h1')?.textContent).toContain('The Workshop');
+    await click('[data-history="1"]');
+    expect(selected()).toBe(prior.id);
+    expect(host.querySelector('h1')?.textContent).toContain('Mission Control');
+  } finally {
+    scroll.mockRestore();
+  }
+});
+
+it('returns a direct fixture link to the overnight default and exposes reviewer exploration links', async () => {
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  try {
+    await act(() =>
+      root.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: [`/workshop?experiment=${fixture.id}`] },
+          createElement(Workspace, { archive }),
+        ),
+      ),
+    );
+    expect(host.textContent).toContain(
+      'These 21 cells belong to a separate fixture',
+    );
+    await act(() =>
+      host.querySelector<HTMLAnchorElement>('.reviewer-banner a')!.click(),
+    );
+    expect(host.querySelector<HTMLSelectElement>('#experiment')?.value).toBe(
+      archive.experiments.at(-1)?.id,
+    );
+    const clock = [...host.querySelectorAll('dl')].find((item) =>
+      item.textContent?.includes('Six-hour elapsed threshold'),
+    );
+    for (const datum of ['7h 28m 22s', '7h 10m 34s', 'Met', 'None', '2,529'])
+      expect(clock?.textContent).toContain(datum);
+    const links = [
+      ...host.querySelectorAll<HTMLAnchorElement>(
+        '[aria-label="Explore the evidence"] a',
+      ),
+    ];
+    expect(links.map((link) => link.pathname)).toEqual([
+      '/slab',
+      '/morgue',
+      '/workshop',
+      '/night-log',
+      '/morning-report',
+    ]);
+    await act(() => links[2]!.click());
+    expect(host.querySelector<HTMLSelectElement>('#experiment')?.value).toBe(
+      fixture.id,
+    );
+    expect(host.textContent).toContain('NEEDS_REVIEW');
+  } finally {
+    scroll.mockRestore();
+  }
 });
 
 it('renders six distinct agent portraits and archived lifecycle statuses', async () => {
@@ -248,6 +360,9 @@ it('reports missing cells and incomplete lifecycle evidence honestly', async () 
     reports: [],
   });
   expect(host.textContent).toContain('Incomplete archive');
+  expect(host.querySelector('.mission-detail')?.textContent).toContain(
+    'Six-hour elapsed thresholdNot recorded',
+  );
   expect(host.textContent).toContain('Plan size unavailable');
   expect(host.textContent).toContain('No candidate recorded');
   expect(host.textContent).toContain('No report available');

@@ -97,6 +97,14 @@ export const experimentSchema = z.object({
   updatedAt: date.nullable(),
   planned: z.number().int().nonnegative().nullable(),
   execution: executionSchema.optional(),
+  matrixLedgerEvents: z.number().int().nonnegative().optional(),
+  repairMatrix: z
+    .object({
+      fixed: z.number().int().nonnegative(),
+      stillPassing: z.number().int().nonnegative(),
+      introduced: z.number().int().nonnegative(),
+    })
+    .optional(),
   cells: z.array(cellSchema),
   analysis: z
     .object({
