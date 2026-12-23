@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { expect, it } from 'vitest';
-import { archiveSchema } from '../src/archive.js';
+import { archiveSchema, defaultExperiment } from '../src/archive.js';
 import { Mission } from '../src/mission.js';
 import { Workspace } from '../src/main.js';
 import { Morgue, Slab } from '../src/investigations.js';
@@ -31,13 +31,42 @@ it('opens the archived overnight run and retains navigation without a live servi
     );
   const mission = render('/');
   expect(mission).toContain('Archived');
-  expect(mission).toContain('Matrix complete');
+  expect(mission).toContain('Shift completed successfully');
+  expect(mission).toContain('7h 28m 22s');
+  expect(mission).toContain('7h 10m 34s');
   expect(mission).toContain(
-    'value="34df4ada-6957-4ae4-a132-ec26c1b776d2" selected',
+    'value="4702f3a7-ec55-4479-bd54-c18f112f893b" selected',
   );
   expect(mission).toContain('aria-label="Main navigation"');
   expect(mission).not.toContain('Local live monitoring');
+  expect(render('/slab')).toContain('841');
+  expect(render('/morgue')).toContain('Investigation budget reached');
+  expect(render('/workshop')).toContain('no repairs were authorized');
+  expect(render('/night-log')).toContain('successful process completion');
+  expect(render('/morning-report')).toContain('Uninvestigated fingerprints');
   expect(render('/not-an-operation')).toContain('Return to Mission Control');
+});
+
+it('chooses the newest proven launcher completion and retains the legacy default for old archives', () => {
+  const archive = bundled();
+  const [original, previous, fixture, latest] = archive.experiments;
+  expect(
+    defaultExperiment({
+      ...archive,
+      experiments: [original!, previous!, fixture!],
+    }),
+  ).toBe(previous);
+  const newer = {
+    ...latest!,
+    id: original!.id,
+    execution: { ...latest!.execution!, finishedAt: '2026-12-24T00:00:00Z' },
+  };
+  expect(
+    defaultExperiment({ ...archive, experiments: [latest!, previous!, newer] }),
+  ).toBe(newer);
+  expect(defaultExperiment({ ...archive, experiments: [newer, latest!] })).toBe(
+    newer,
+  );
 });
 
 it('preserves the pinned overnight matrix, fingerprints, families and every affected cell', () => {

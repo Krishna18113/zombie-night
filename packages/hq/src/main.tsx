@@ -16,7 +16,12 @@ import {
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { HashRouter, NavLink, Route, Routes, useLocation } from 'react-router';
-import { archiveSchema, type Archive, type Experiment } from './archive.js';
+import {
+  archiveSchema,
+  defaultExperiment,
+  type Archive,
+  type Experiment,
+} from './archive.js';
 import { Mission } from './mission.js';
 import { LiveMonitor } from './live-monitor.js';
 import { Morgue, Slab } from './investigations.js';
@@ -44,10 +49,7 @@ const pages = [
 
 export function Workspace({ archive }: { archive: Archive }) {
   const [selection, setSelection] = useState(
-    () =>
-      archive.experiments.reduce((primary, item) =>
-        item.cells.length > primary.cells.length ? item : primary,
-      ).id,
+    () => defaultExperiment(archive).id,
   );
   const [menu, setMenu] = useState(false);
   const { pathname } = useLocation();
@@ -170,7 +172,9 @@ export function Workspace({ archive }: { archive: Archive }) {
             </span>
             <span className="mono top-completion">
               {experiment.matrixFinishedAt
-                ? 'Matrix complete'
+                ? experiment.execution
+                  ? 'Shift completed successfully'
+                  : 'Matrix complete'
                 : 'Incomplete evidence'}
             </span>
           </div>
@@ -268,5 +272,6 @@ function App() {
   );
 }
 
-if (typeof document !== 'undefined')
-  createRoot(document.getElementById('root')!).render(<App />);
+const container =
+  typeof document === 'undefined' ? null : document.getElementById('root');
+if (container) createRoot(container).render(<App />);

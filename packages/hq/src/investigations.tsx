@@ -596,6 +596,13 @@ function SlabView({ experiment }: ViewProps) {
               <p className="inv-reason">
                 {selected.reason || 'No reason recorded.'}
               </p>
+              {selected.uninvestigatedFingerprints !== undefined && (
+                <p className="muted">
+                  {number.format(selected.uninvestigatedFingerprints)} linked
+                  assertion fingerprints were not investigated within the
+                  budget.
+                </p>
+              )}
               <h3>
                 Finding families{' '}
                 <span className="mono muted">
@@ -652,6 +659,10 @@ const pageSize = 12;
 const analysisStates = new Map([
   ['complete', { label: 'Archive inspection complete', tone: 'success' }],
   ['budget', { label: 'Inspection paused at budget', tone: 'warning' }],
+  [
+    'investigation_budget_exhausted',
+    { label: 'Investigation budget reached', tone: 'warning' },
+  ],
   ['signal', { label: 'Inspection interrupted', tone: 'warning' }],
 ]);
 const dependencies = new Map([
@@ -743,6 +754,12 @@ function AnalysisSummary({ experiment }: ViewProps) {
             <dt>Committed Coroner findings</dt>
             <dd>{number.format(analysis.committedCoronerFindings)}</dd>
           </div>
+          {analysis.uninvestigatedFingerprints !== undefined && (
+            <div>
+              <dt>Uninvestigated fingerprints</dt>
+              <dd>{number.format(analysis.uninvestigatedFingerprints)}</dd>
+            </div>
+          )}
         </dl>
       )}
     </section>

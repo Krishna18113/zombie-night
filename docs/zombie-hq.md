@@ -11,7 +11,7 @@ npm ci
 npm run dev --workspace=packages/hq
 ```
 
-Open the local URL Vite prints. No Docker, database server, credentials, or running experiment is needed. The experiment selector switches between the overnight date-fns study, the original date-fns study, and the controlled repair fixture. The fixture's Warden gate is not a date-fns result.
+Open the local URL Vite prints. No Docker, database server, credentials, or running experiment is needed. The selector opens the final 841-cell experiment by default and retains the previous 1,051-cell overnight study, the original date-fns study, and the controlled repair fixture. The fixture's Warden gate is not a date-fns result.
 
 For static hosting:
 

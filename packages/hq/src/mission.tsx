@@ -16,6 +16,7 @@ import {
 import { Link } from 'react-router';
 import { useState } from 'react';
 import type { Experiment } from './archive.js';
+import { ExecutionProvenance } from './aftercare.js';
 import {
   elapsedMatrixTime,
   formatDuration,
@@ -193,6 +194,13 @@ export function Mission({ experiment }: { experiment: Experiment }) {
   const passed = cells.filter(({ status }) => status === 'passed').length;
   const failed = cells.length - passed;
   const elapsed = elapsedMatrixTime(experiment);
+  const { execution } = experiment;
+  const launcherElapsed = execution
+    ? elapsedMatrixTime({
+        startedAt: execution.startedAt,
+        matrixFinishedAt: execution.finishedAt,
+      })
+    : null;
   const continuous = longestVerifiedInterval(experiment.events);
   const verified = experiment.families.filter(
     (family) => family.category === 'Verified application defect',
@@ -251,7 +259,9 @@ export function Mission({ experiment }: { experiment: Experiment }) {
       mascot: '/art/necromancer.png',
       status: experiment.repairs.length
         ? `${experiment.repairs.length} candidate`
-        : 'No candidate recorded',
+        : execution?.repairScope === 'none'
+          ? 'Not authorized'
+          : 'No candidate recorded',
       active: experiment.repairs.length > 0,
     },
     {
@@ -366,12 +376,24 @@ export function Mission({ experiment }: { experiment: Experiment }) {
           <div className="eyebrow">02 / Execution clock</div>
           <h2>Duration evidence</h2>
           <dl className="fact-list">
+            {launcherElapsed !== null && (
+              <div>
+                <dt>Launcher elapsed</dt>
+                <dd>
+                  {formatDuration(Math.round(launcherElapsed / 1000) * 1000)}
+                </dd>
+              </div>
+            )}
             <div>
               <dt>Matrix elapsed</dt>
               <dd>{formatDuration(elapsed)}</dd>
             </div>
             <div>
-              <dt>Longest evidenced continuous interval</dt>
+              <dt>
+                {execution
+                  ? 'Matrix ledger start-to-finish span'
+                  : 'Longest evidenced continuous interval'}
+              </dt>
               <dd>{formatDuration(continuous)}</dd>
             </div>
             <div>
@@ -387,6 +409,12 @@ export function Mission({ experiment }: { experiment: Experiment }) {
           <div className="eyebrow">03 / Coroner ledger</div>
           <h2>Failure investigation</h2>
           <dl className="fact-list">
+            {experiment.analysis?.confirmedFindings !== undefined && (
+              <div>
+                <dt>Confirmed findings</dt>
+                <dd>{count(experiment.analysis.confirmedFindings)}</dd>
+              </div>
+            )}
             <div>
               <dt>Original fingerprints</dt>
               <dd>
@@ -417,6 +445,7 @@ export function Mission({ experiment }: { experiment: Experiment }) {
           </Link>
         </section>
       </div>
+      <ExecutionProvenance experiment={experiment} />
       <section className="panel crew-panel">
         <div className="section-head">
           <div>

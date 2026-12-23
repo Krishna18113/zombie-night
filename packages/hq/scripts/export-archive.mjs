@@ -11,10 +11,13 @@ import {
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   archiveSchema,
   classifications,
+  executionSchema,
+  experimentSchema,
   familySchema,
 } from '../src/archive.ts';
 // Reuse the backend validators at export time only. Vite serves the static files.
@@ -29,6 +32,7 @@ import { sonarEvidence } from '../../../dist/orchestration/src/warden-evidence.j
 
 const originalId = '6960153e-c810-4df8-864c-d37c8fd0d96c';
 const overnightId = '34df4ada-6957-4ae4-a132-ec26c1b776d2';
+const latestId = '4702f3a7-ec55-4479-bd54-c18f112f893b';
 const fixtureId = 'aceb0657-4fa1-4a04-96b0-6b70833aff9e';
 const repairId = 'repair-80b5e0e1882d86483186ef90f8ae2847';
 const patchRevision =
@@ -56,6 +60,12 @@ const runs = [
     stem: 'utc-fixture',
     label: 'UTC business date · Controlled fixture',
   },
+  {
+    id: latestId,
+    kind: 'discovery',
+    stem: 'date-fns-final',
+    label: 'date-fns 4.1.0 · Final overnight shift',
+  },
 ];
 const workspace = await realpath(
   fileURLToPath(new URL('../../../', import.meta.url)),
@@ -63,8 +73,14 @@ const workspace = await realpath(
 const phase61 = 'runs/phase61-34df4ada/morning.json';
 const runPath = (run) => `runs/${run.kind}/${run.id}`;
 const repairPath = `${runPath(runs[2])}/${repairId}`;
+const launcherPath = `runs/overnight-${latestId}.log`;
+const finalConfig = 'runs/overnight-final.json';
+const finalReport = `runs/discovery/${latestId}/night-clerk/morning.json`;
 const allowlistedInputs = new Set([
   phase61,
+  launcherPath,
+  finalConfig,
+  finalReport,
   ...runs.flatMap((run) => [
     `${runPath(run)}/state.sqlite`,
     `${runPath(run)}/coroner/state.sqlite`,
@@ -392,7 +408,7 @@ export function familiesFromCoroner(run, cells, investigated, nightClerk) {
       'Coroner finding links to an unexpected matrix cell',
     );
     const fixture = run.kind === 'fixture';
-    const documentedPortability = documented.has(id);
+    const documentedPortability = run.id === originalId && documented.has(id);
     const { suite, test, frames, message } = evidence;
     if (fixture) {
       check(
@@ -991,7 +1007,11 @@ export function validateLinks(cells, families) {
   check(
     setEquals(
       cells.filter(({ status }) => status !== 'passed').map(({ id }) => id),
-      [...covered],
+      cells
+        .filter(
+          (cell) => covered.has(cell.id) || cell.uninvestigatedFingerprints > 0,
+        )
+        .map(({ id }) => id),
     ),
     'Families do not cover every archived failing matrix cell',
   );
@@ -1002,21 +1022,299 @@ const formats = [
   ['JSON', 'json'],
   ['HTML', 'html'],
 ];
+const overnightReportSchema = z.object({
+  runId: z.literal(latestId),
+  executionMode: z.literal('docker'),
+  target: z.object({
+    packageName: z.literal('date-fns'),
+    revision: z.literal(dateFnsRevision),
+  }),
+  startedAt: datetime,
+  matrixFinishedAt: datetime,
+  matrixElapsedMs: z.number().int().positive(),
+  environments: z.object({
+    planned: z.number(),
+    attempted: z.number(),
+    completed: z.number(),
+    passed: z.number(),
+    failed: z.number(),
+    cells: z.array(
+      z.object({
+        id: originalCellId,
+        timezone: z.string(),
+        locale: z.string(),
+        attempts: z.literal(1),
+        result: z.object({
+          status: storedResult.shape.status,
+          durationMs: storedResult.shape.durationMs,
+        }),
+      }),
+    ),
+  }),
+  confirmedFindings: z.number().int().nonnegative(),
+  findings: z.array(
+    z.object({
+      id: findingId,
+      dependency: z.literal('locale'),
+      reproduction: z.literal('confirmed'),
+      evidence: coronerEntry.shape.evidence,
+      affectedCellIds: cellIds,
+      attempts: z.tuple([
+        z.object({
+          cell: z.object({ timezone: z.string(), locale: z.string() }),
+          matches: z.literal(true),
+          status: z.literal('assertion_failure'),
+        }),
+        z.object({
+          cell: z.object({ timezone: z.string(), locale: z.literal('en-US') }),
+          matches: z.literal(false),
+          status: z.literal('passed'),
+        }),
+        z.object({ matches: z.literal(true) }),
+        z.object({ matches: z.literal(false) }),
+      ]),
+    }),
+  ),
+  unfinishedInvestigations: z
+    .array(
+      z.object({
+        fingerprint: hex64,
+        affectedCellIds: cellIds.min(1),
+        reason: z.literal('investigation_budget_exhausted'),
+      }),
+    )
+    .min(1),
+  repairs: z.tuple([]),
+});
+
+export function projectFinalExecution(log, config) {
+  const lines = log
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .split(/\r?\n/);
+  const launch = validate(
+    z.object({
+      experiment: z.literal(latestId),
+      repositoryRevision: executionSchema.shape.revision,
+      configSha256: z.string().regex(/^[0-9a-f]{64}$/i),
+      workers: executionSchema.shape.workers,
+      investigationLimit: executionSchema.shape.investigationLimit,
+      repairScope: executionSchema.shape.repairScope,
+      startedUtc: executionSchema.shape.startedAt,
+    }),
+    decode(lines[0]),
+    'launcher start',
+  );
+  const end = validate(
+    z.object({
+      experiment: z.literal(latestId),
+      shiftExit: z.literal(0),
+      endedUtc: executionSchema.shape.finishedAt,
+    }),
+    decode(lines.at(-1)),
+    'launcher finish',
+  );
+  check(
+    digest(config) === launch.configSha256.toLowerCase(),
+    'Launcher config digest mismatch',
+  );
+  const { target } = validate(
+    z.object({ target: z.string().regex(/^date-fns-\d+\.\d+\.\d+$/) }),
+    decode(config),
+    'launcher configuration',
+  );
+  return validate(
+    executionSchema,
+    {
+      revision: launch.repositoryRevision,
+      targetVersion: target.slice('date-fns-'.length),
+      startedAt: launch.startedUtc.replace(/\+00:00$/, 'Z'),
+      finishedAt: end.endedUtc.replace(/\+00:00$/, 'Z'),
+      workers: launch.workers,
+      investigationLimit: launch.investigationLimit,
+      repairScope: launch.repairScope,
+      exitCode: end.shiftExit,
+      mode: 'docker',
+    },
+    'public launcher evidence',
+  );
+}
+
+export function reconcileFinalReport(
+  raw,
+  primary,
+  investigated,
+  families,
+  execution,
+) {
+  const report = validate(
+    overnightReportSchema,
+    raw,
+    'final Night Clerk report',
+  );
+  const { plan, cells, finishedAt } = primary;
+  const env = report.environments;
+  const byId = new Map(cells.map((cell) => [cell.id, cell]));
+  const passed = cells.filter(({ status }) => status === 'passed').length;
+  check(
+    report.startedAt === plan.startedAt &&
+      report.matrixFinishedAt === finishedAt &&
+      report.matrixElapsedMs ===
+        Date.parse(finishedAt) - Date.parse(plan.startedAt) &&
+      Date.parse(execution.startedAt) <= Date.parse(plan.startedAt) &&
+      Date.parse(execution.finishedAt) >= Date.parse(finishedAt),
+    'Matrix timestamps disagree',
+  );
+  check(
+    env.planned === plan.cells.length &&
+      env.completed === cells.length &&
+      env.attempted === cells.length &&
+      env.passed === passed &&
+      env.failed === cells.length - passed &&
+      setEquals(
+        env.cells.map(({ id }) => id),
+        [...byId.keys()],
+      ) &&
+      env.cells.every(({ id, timezone, locale, result }) => {
+        const cell = byId.get(id);
+        return (
+          cell.timezone === timezone &&
+          cell.locale === locale &&
+          cell.status === result.status &&
+          cell.durationMs === result.durationMs
+        );
+      }),
+    'Night Clerk matrix does not match the ledger',
+  );
+  const receipts = new Map(
+    report.findings.map((finding) => [finding.id, finding]),
+  );
+  check(
+    report.confirmedFindings === investigated.findings.length &&
+      report.confirmedFindings === execution.investigationLimit &&
+      setEquals(
+        report.findings.map(({ id }) => id),
+        investigated.findings.map(({ id }) => id),
+      ),
+    'Night Clerk findings do not match Coroner commits',
+  );
+  for (const finding of investigated.findings) {
+    const receipt = receipts.get(finding.id);
+    const [probe, control] = receipt.attempts;
+    check(
+      finding.reproduction === receipt.reproduction &&
+        finding.dependency === receipt.dependency &&
+        isDeepStrictEqual(finding.evidence, receipt.evidence) &&
+        setEquals(finding.affectedCellIds, receipt.affectedCellIds) &&
+        probe.cell.locale === 'ar-EG' &&
+        probe.cell.timezone === control.cell.timezone &&
+        finding.affectedCellIds.every(
+          (id) => byId.get(id)?.locale === probe.cell.locale,
+        ),
+      'Night Clerk reproduction evidence disagrees with Coroner',
+    );
+  }
+  const known = new Set(
+    investigated.findings.map(({ fingerprint }) => fingerprint),
+  );
+  const uninvestigated = new Map();
+  for (const {
+    fingerprint,
+    affectedCellIds,
+  } of report.unfinishedInvestigations) {
+    check(
+      !known.has(fingerprint) &&
+        setEquals(affectedCellIds, [...new Set(affectedCellIds)]),
+      'Duplicate unfinished fingerprint or cell',
+    );
+    known.add(fingerprint);
+    for (const id of affectedCellIds) {
+      check(
+        byId.get(id)?.status === 'assertion_failure',
+        'Unfinished fingerprint lacks a failing cell',
+      );
+      uninvestigated.set(id, (uninvestigated.get(id) ?? 0) + 1);
+    }
+  }
+  return {
+    cells: cells.map((cell) =>
+      uninvestigated.has(cell.id)
+        ? { ...cell, uninvestigatedFingerprints: uninvestigated.get(cell.id) }
+        : cell,
+    ),
+    families: families.map((family) => ({
+      ...family,
+      category: portability,
+      relatedBehavior: environmental,
+      reproduction: 'confirmed',
+      basis:
+        'The recorded ar-EG probe reproduced the fingerprint; the same-timezone en-US control passed. The test expected fixed English text but received localized Arabic output. This isolates test portability, not an application defect.',
+    })),
+    analysis: {
+      inspectedCells: cells.length,
+      assertionFingerprints: known.size,
+      committedCoronerFindings: report.confirmedFindings,
+      confirmedFindings: report.confirmedFindings,
+      uninvestigatedFingerprints: report.unfinishedInvestigations.length,
+      stopReason: 'investigation_budget_exhausted',
+    },
+  };
+}
+
 export async function exportExperiment(run, root = workspace) {
   const [primary, investigated, nightClerk] = await Promise.all([
     matrix(run, root),
     coroner(run, root),
     nightClerkLedger(run, root),
   ]);
-  const { plan, cells, finishedAt } = primary;
-  const { families, analysis } =
+  const { plan, finishedAt } = primary;
+  let cells = primary.cells;
+  let { families, analysis } =
     run.id === overnightId
       ? await phaseFamilies(cells, investigated, root)
       : familiesFromCoroner(run, cells, investigated, nightClerk);
+  let execution;
+  if (run.id === latestId) {
+    const [log, config, report] = await Promise.all([
+      evidenceFile(launcherPath, root).then((path) =>
+        readFile(path, 'utf16le'),
+      ),
+      evidenceFile(finalConfig, root).then((path) => readFile(path)),
+      jsonFile(finalReport, root),
+    ]);
+    execution = projectFinalExecution(log, config);
+    ({ cells, families, analysis } = reconcileFinalReport(
+      report,
+      primary,
+      investigated,
+      families,
+      execution,
+    ));
+    check(
+      nightClerk.reportedAt &&
+        Date.parse(nightClerk.reportedAt) <= Date.parse(execution.finishedAt) &&
+        finishedCheckpoints(investigated.rows).length > 0,
+      'Missing investigation or report closeout',
+    );
+  }
   validateLinks(cells, families);
   const fixture =
     run.kind === 'fixture' ? await fixtureRepair(cells, families, root) : null;
   const events = projectEvents(run, primary, investigated, nightClerk, fixture);
+  if (execution) {
+    events.unshift({
+      timestamp: execution.startedAt,
+      event: 'shift_launched',
+      source: 'Launcher',
+      detail: 'Launcher started the read-only overnight shift.',
+    });
+    events.push({
+      timestamp: execution.finishedAt,
+      event: 'shift_completed',
+      source: 'Launcher',
+      detail: `Launcher recorded successful process completion (exit ${execution.exitCode}).`,
+    });
+  }
   return {
     experiment: {
       id: run.id,
@@ -1029,6 +1327,7 @@ export async function exportExperiment(run, root = workspace) {
       matrixFinishedAt: finishedAt,
       updatedAt: events.at(-1)?.timestamp ?? finishedAt,
       planned: plan.cells.length,
+      ...(execution && { execution }),
       cells,
       analysis,
       families,
@@ -1056,6 +1355,11 @@ const descriptions = {
     'The matrix completed; the live Coroner investigation did not. The external matrix and Coroner relaunches are distinct from Omega checkpoints; no automatic process restart is evidenced.',
     'The longest evidenced uninterrupted execution segment was 5h 40m 24.676s, below the six-hour unattended target. This includes the relaunched matrix, the initial Coroner investigation, and the interim Night Clerk report. The last closeout report was generated separately.',
     'Phase 6.1 is an offline archive analysis with no recorded wall-clock publication timestamp in its report. No experiment was rerun for this export.',
+  ],
+  [latestId]: [
+    'The latest shift was read-only. No repairs were authorized or attempted.',
+    'Confirmed findings reproduce Arabic output against fixed English assertions. They are test portability findings, not verified date-fns defects. Other fingerprints exhausted the investigation budget.',
+    'The ledger records a single matrix invocation with no recorded recovery; it does not independently prove process continuity or absence of operator intervention.',
   ],
   [fixtureId]: [
     'This controlled fixture intentionally demonstrates a timezone-dependent UTC application defect. It is not a date-fns discovery.',
@@ -1096,6 +1400,7 @@ function safeReport({ experiment, confirmedCoronerFindings, verification }) {
     startedAt,
     matrixFinishedAt,
     updatedAt,
+    ...(experiment.execution && { execution: experiment.execution }),
     matrix: {
       planned,
       completed: cells.length,
@@ -1103,7 +1408,7 @@ function safeReport({ experiment, confirmedCoronerFindings, verification }) {
       failed: cells.length - passed,
     },
     analysis: {
-      ...analysis,
+      ...experimentSchema.shape.analysis.parse(analysis),
       confirmedCoronerFindings,
       fingerprintsWithoutCommittedFinding:
         analysis.assertionFingerprints - matched,
@@ -1138,6 +1443,13 @@ function reportText(report) {
     `Experiment: ${report.id} (${report.kind})`,
     `Revision: ${report.revision}`,
     `Original matrix: ${report.startedAt} to ${report.matrixFinishedAt} (UTC)`,
+    ...(report.execution
+      ? [
+          `Launcher: ${report.execution.startedAt} to ${report.execution.finishedAt} (exit ${report.execution.exitCode})`,
+          `Execution revision: ${report.execution.revision}`,
+          `Target version: ${report.execution.targetVersion}; ${report.execution.mode}; ${report.execution.workers} worker(s); investigation limit ${report.execution.investigationLimit}; repair scope: ${report.execution.repairScope}.`,
+        ]
+      : []),
     '',
     `Matrix: ${report.matrix.completed}/${report.matrix.planned} complete; ${report.matrix.passed} passed, ${report.matrix.failed} failed.`,
     `Analysis: ${a.inspectedCells} cells inspected; ${a.assertionFingerprints} assertion fingerprints.`,

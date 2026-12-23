@@ -2,14 +2,16 @@
 import { readFileSync } from 'node:fs';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router';
+import { HashRouter, MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { archiveSchema } from '../src/archive.js';
 import { Mission } from '../src/mission.js';
+import { Workspace } from '../src/main.js';
 
-const fixture = archiveSchema.parse(
+const archive = archiveSchema.parse(
   JSON.parse(readFileSync('packages/hq/public/evidence/archive.json', 'utf8')),
-).experiments[2]!;
+);
+const fixture = archive.experiments[2]!;
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
@@ -43,6 +45,52 @@ async function choose(label: string, value: string) {
     control.dispatchEvent(new Event('change', { bubbles: true }));
   });
 }
+
+it('opens a direct hash route, changes every experiment and navigates all dashboard sections', async () => {
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  window.history.replaceState(null, '', '#/workshop');
+  try {
+    await act(() =>
+      root.render(
+        createElement(HashRouter, null, createElement(Workspace, { archive })),
+      ),
+    );
+    expect(host.querySelector('h1')?.textContent).toContain('The Workshop');
+    expect(host.textContent).toContain('Read-only shift');
+    const selector = host.querySelector<HTMLSelectElement>('#experiment')!;
+    expect(selector.value).toBe(archive.experiments.at(-1)?.id);
+    for (const experiment of archive.experiments) {
+      await act(() => {
+        selector.value = experiment.id;
+        selector.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(selector.value).toBe(experiment.id);
+      expect(host.textContent).toContain(
+        experiment.kind === 'fixture'
+          ? 'Candidate patch'
+          : 'No repair candidate recorded',
+      );
+    }
+    const pages = [
+      'Mission Control',
+      'Slab',
+      'Morgue',
+      'The Workshop',
+      'Night Log',
+      'Morning Report',
+    ];
+    const links = host.querySelectorAll<HTMLAnchorElement>('nav a');
+    for (const [index, link] of links.entries()) {
+      await act(() => link.click());
+      expect(host.querySelector('h1')?.textContent).toContain(pages[index]);
+      expect(window.location.hash).toBe(link.hash);
+    }
+  } finally {
+    await act(() => root.render(null));
+    window.history.replaceState(null, '', '/');
+    scroll.mockRestore();
+  }
+});
 
 it('renders six distinct agent portraits and archived lifecycle statuses', async () => {
   await mount();

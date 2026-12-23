@@ -1,10 +1,38 @@
 # GRAVEYARD SHIFT
 
-GRAVEYARD SHIFT is ZOMBIE HQ's environmental test runner. Phase 1 runs a fixed UTC / en-US control, then all 20 timezone/locale combinations, in separate Linux Docker containers. No target is repaired or modified, and no LLM is called.
+GRAVEYARD SHIFT runs a project’s tests across Linux Docker timezone and locale combinations, reproduces selected failures against controls, and turns the evidence into a morning briefing in **ZOMBIE HQ**. A green test suite on one machine can hide assumptions about local clocks, calendars, and language. The shift makes those assumptions visible without treating every failed environment as a product bug.
+
+## How it works
+
+| Component     | Responsibility                                                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Gravedigger   | Prepare a pinned snapshot, baseline, and execution plan.                                                                  |
+| Shift Workers | Run tests in isolated Docker containers and commit each cell result.                                                      |
+| Coroner       | Group assertion fingerprints, rerun representative cases and controls, and record evidence within a budget.               |
+| Necromancer   | Use Tirion to propose a patch and regression only when repair is authorized.                                              |
+| Warden        | Independently run before/after regression and matrix checks; withhold approval without a revision-bound SonarQube result. |
+| Night Clerk   | Summarize persisted evidence into a structured morning report.                                                            |
+
+Future AGI Omega coordinates the workflows while SQLite records checkpoints and committed work. The exporter validates and projects local evidence into static assets; ZOMBIE HQ never needs access to a runner or database in archived mode.
+
+## Latest completed overnight shift
+
+The final read-only date-fns 4.1.0 run completed **841/841 cells**: one UTC/en-US baseline plus 35 timezones × 24 locales. **36 passed and 805 failed with assertions**. The matrix took **7h 10m 34s**, and the launcher took **7h 28m 22s** (rounded) and exited **0**. That exit means the workflow completed, not that the upstream tests all passed. The ledger shows one matrix invocation and one committed attempt per cell; this is not independent proof of uninterrupted unattended execution.
+
+Coroner confirmed **16 locale-dependent test portability findings**, not 16 verified application defects. A strong example is `src/intlFormatDistance/test.ts`: the `outputs now` case received Arabic ‘الآن’ where the assertion expected English `now`; the same-timezone en-US control passed. The other 15 cases repeat the same pattern with relative-time phrases. All 16 fingerprints also appeared in the previous overnight archive. **1,741** more fingerprints were left uninvestigated when the budget was reached. No repairs were authorized.
+
+See the [autonomy and findings audit](docs/submission-evidence.md), [sanitized morning report](packages/hq/public/evidence/date-fns-final.md), and [demo outline](docs/submission-demo.md).
+
+## Controlled repair and recovery demonstrations
+
+- Select **UTC business date · Controlled fixture** in The Workshop to see the actual Tirion candidate, a new regression that fails before and passes after, and Warden’s independent matrix receipt: four cells fixed and 17 still passing. The verdict is `NEEDS_REVIEW` because no passing SonarQube gate is bound to that patch. This fixture is not a date-fns repair.
+- On a disposable Docker host, run `npm run build` then `npm run test:docker-recovery`. The [recovery harness](docs/durable-orchestration.md) kills its own coordinator during active work, then explicitly restarts the same UUID and verifies persisted results and interrupted-container cleanup. This is separate from the final overnight shift; Omega checkpoints do not themselves restart a dead OS process.
 
 ## ZOMBIE HQ frontend (no Docker)
 
-Run `npm ci` and `npm run dev --workspace=packages/hq` to explore the read-only archived experiments. See the [frontend setup and archive guide](docs/zombie-hq.md).
+Run `npm ci` and `npm run dev --workspace=packages/hq` to explore Mission Control, The Slab, The Morgue, The Workshop, Night Log, and Morning Report. The final overnight shift opens by default; the previous 1,051-cell shift, original discovery, and controlled repair remain selectable.
+
+For production preview, run `npm run build --workspace=packages/hq` and `npm run preview --workspace=packages/hq`. For Vercel, use the repository root and Node 22, install with `npm ci`, build with `npm run build --workspace=packages/hq`, and publish only `packages/hq/dist`. No credentials, backend, or route rewrites are needed. See the [archive and deployment guide](docs/zombie-hq.md).
 
 ## Phase 8 Linux supervision and overnight preflight
 
@@ -67,8 +95,12 @@ The runner skips dotfiles/directories, symlinks, `node_modules`, `coverage` and 
 
 ## Omega, Tirion and SonarQube Cloud
 
-See [integration research](docs/integration-notes.md) for the pinned Omega APIs and Gemini settings. `.env.example` documents placeholders only; the runner never loads it. Tirion remains on GPT-6.2 Sol in this session, and the runner does not invoke it or change user settings.
+Use the [durable runner](docs/durable-orchestration.md) for Omega checkpoints and SQLite recovery, [Coroner](docs/coroner.md) for investigation, and [Necromancer](docs/necromancer.md) and [Warden](docs/warden.md) for authorized repair and independent verification. The original `graveyard` command above remains the sequential runner. See the [private operator runbook](docs/phase8-deployment.md) for supervision and the [SonarQube CI guide](docs/sonarqube-ci.md) for the OIDC scan and LCOV flow. Local `npm run coverage` does not establish a SonarQube quality gate.
 
-For SonarQube Cloud, run `npm run coverage` and use your project's existing scanner and CI configuration. Supply the actual `sonar.organization`, `sonar.projectKey` and scanner credential through that environment. `sonar-project.properties` only supplies source, test and LCOV locations; it does not create or change a quality gate.
+### AI-assisted development disclosure
 
-The original `graveyard` command remains the sequential Phase 1 runner. Use the [Phase 2 durable command](docs/durable-orchestration.md) for parallel Docker execution with Omega checkpoints and SQLite recovery. Use the [Phase 3 Coroner](docs/coroner.md) to classify, cluster, and reproduce failures from a completed durable run. The [Phase 4 Necromancer](docs/necromancer.md) generates isolated, unapproved repair candidates and regression evidence. There is no scheduler, independent regression verifier, quality-gate enforcement, overnight run, morning report or dashboard yet.
+Tirion by Sonar was the primary AI coding tool used to develop GRAVEYARD SHIFT, including its core agents, orchestration, repair workflows, recovery, testing and quality gate remediation. OpenAI Codex was used by a team member for supplementary frontend UI enhancements. Future AGI Omega provides durable agent orchestration and workflow recovery. SonarQube Cloud provides code quality, security and coverage verification.
+
+## Limitations and next steps
+
+Docker evidence covers the pinned image and test command, not every deployment environment. Investigation is budgeted and fingerprints can recur across runs. The archive deliberately excludes logs, databases, model transcripts, and unreviewed source. The supported recovery design uses the same local disk and Docker daemon; it is not distributed failover. Future work: independently timestamp supervisor and operator activity, persist durable Omega tool receipts where supported, and broaden reviewed test images and locale controls.
